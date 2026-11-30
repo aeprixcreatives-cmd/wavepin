@@ -1,0 +1,64 @@
+# PasaHero CV Module Configuration
+
+device:
+  device_id: "cv-edge-001"
+  vehicle_id: "veh-001"
+  device_key: "dev_secret_key_change_in_production"
+  health_port: 8080
+
+camera:
+  # 0 for default USB camera, or RTSP stream URL (e.g. "rtsp://admin:pass@192.168.1.100:554/ch0")
+  source: 0
+  width: 1280
+  height: 720
+  fps: 30
+  reconnect_delay_seconds: 5
+  max_reconnect_attempts: 10
+
+detector:
+  # YOLOv8 model path or variant name (yolov8n.pt, yolov8s.pt, yolov8n.onnx)
+  model_path: "yolov8n.pt"
+  confidence_threshold: 0.45
+  iou_threshold: 0.50
+  target_classes:
+    - 0  # 0 corresponds to 'person' in COCO dataset
+  frame_skip: 2  # Process inference every N frames to save compute on edge
+
+tracker:
+  track_thresh: 0.45
+  track_buffer: 30
+  match_thresh: 0.80
+  frame_rate: 30
+
+counter:
+  # ROI counting line crossing (x1, y1) -> (x2, y2)
+  # Normalized coordinates [0.0 - 1.0] or absolute pixels
+  use_normalized_coordinates: false
+  roi_line:
+    p1: [200, 360]
+    p2: [1080, 360]
+  direction_in: "down"   # "down", "up", "left", "right"
+  direction_out: "up"
+  hysteresis_distance_px: 25
+
+api:
+  url: "http://localhost:4000/api/v1"
+  events_endpoint: "/events/cv"
+  heartbeat_endpoint: "/devices/heartbeat"
+  upload_snapshot_endpoint: "/events/snapshot"
+  timeout_seconds: 5.0
+  max_retries: 3
+  retry_delay_seconds: 2.0
+  batch_size: 5
+  flush_interval_seconds: 1.0
+
+snapshots:
+  enabled: true
+  quality: 80
+  max_width: 640
+  save_local_copy: false
+  local_storage_dir: "./snapshots"
+
+logging:
+  level: "INFO"
+  format: "json"

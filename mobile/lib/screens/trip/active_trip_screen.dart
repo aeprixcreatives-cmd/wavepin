@@ -1,0 +1,299 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../config/routes.dart';
+import '../../config/theme.dart';
+import '../../models/passenger_event.dart';
+import '../../models/trip.dart';
+import '../../providers/passenger_provider.dart';
+import '../../providers/trip_provider.dart';
+import '../../providers/socket_provider.dart';
+import '../../utils/formatters.dart';
+import '../../widgets/cv_status_badge.dart';
+import '../../widgets/onboard_display.dart';
+import '../../widgets/sync_indicator.dart';
+import '../../widgets/trip_stat_card.dart';
+import '../passenger/counter_widget.dart';
+import '../passenger/fare_tracker_widget.dart';
+import '../passenger/passenger_list.dart';
+
+/// ★ MAIN COUNTING INTERFACE
+/// Features high-contrast, extra-large touch buttons for bumpy rides,
+/// live onboard passenger count, CV module status, and fare collection
+class ActiveTripScreen extends ConsumerStatefulWidget {
+  const ActiveTripScreen({super.key});
+
+  @override
+  ConsumerState<ActiveTripScreen> createState() => _ActiveTripScreenState();
+}
+
+class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
+  int _selectedTabIndex = 0;
+
+  Future<void> _confirmEndTrip(Trip activeTrip) async {
+    final bool? shouldEnd = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('End Current Trip?'),
+          content: const Text(
+            'This will complete the active route, finalize passenger counts, and generate the end-of-trip revenue summary.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('CANCEL'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('END TRIP'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldEnd == true && mounted) {
+      final String tripId = activeTrip.id;
+      await ref.read(tripProvider.notifier).endTrip();
+      if (mounted) {
+        context.go(AppRoutes.tripSummary, extra: <String, dynamic>{'tripId': tripId});
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TripState tripState = ref.watch(tripProvider);
+    final PassengerState passengerState = ref.watch(passengerProvider);
+    final Trip? activeTrip = tripState.activeTrip;
+
+    if (activeTrip == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('No Active Trip')),
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              const Text('No trip is currently active.'),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () => context.go(AppRoutes.startTrip),
+                child: const Text('Start a Trip'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          children: <Widget>[
+            Text(activeTrip.routeName ?? 'Trip in Progress', style: const TextStyle(fontSize: 17)),
+            Text(
+              'Started ${Formatters.formatTime(activeTrip.startTime)}',
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4.0),
+            child: SyncIndicator(),
+          ),
+          IconButton(
+            icon: const Icon(Icons.stop_circle_outlined, color: Colors.white),
+            tooltip: 'End Trip',
+            onPressed: () => _confirmEndTrip(activeTrip),
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // CV Module Connection and Discrepancy Status Bar
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                CvStatusBadge(
+                  isConnected: true,
+                  cvCount: passengerState.cvBoarded - passengerState.cvAlighted,
+                  hasDiscrepancy: passengerState.hasDiscrepancy,
+                ),
+                Text(
+                  'Route ID: ${activeTrip.routeId}',
+                  style: const TextStyle(fontSize: 12, color: AppTheme.neutralGray),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            // Discrepancy Alert Banner (if manual vs CV counts diverge)
+            if (passengerState.hasDiscrepancy) ...<Widget>[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.warningLight,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.warningOrange, width: 1.5),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.warning_amber_rounded, color: AppTheme.warningOrange, size: 28),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        passengerState.discrepancyMessage ??
+                            'Discrepancy detected between manual clicks and CV camera count.',
+                        style: const TextStyle(
+                          color: AppTheme.warningOrange,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // Big Central Onboard Display
+            OnboardDisplay(
+              currentCount: passengerState.onboardCount,
+              capacity: 20,
+              hasDiscrepancy: passengerState.hasDiscrepancy,
+            ),
+            const SizedBox(height: 16),
+
+            // Mini Stats Row
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TripStatCard(
+                    title: 'Total Boarded',
+                    value: '${passengerState.totalBoarded}',
+                    icon: Icons.person_add_alt,
+                    color: AppTheme.successGreen,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TripStatCard(
+                    title: 'Total Alighted',
+                    value: '${passengerState.totalAlighted}',
+                    icon: Icons.person_remove_alt_1,
+                    color: AppTheme.warningOrange,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TripStatCard(
+                    title: 'Cash Collected',
+                    value: Formatters.formatCurrency(passengerState.actualRevenue),
+                    icon: Icons.payments,
+                    color: AppTheme.primaryBlue,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+
+            // Tab Selector between Counter and Passenger List
+            SegmentedButton<int>(
+              segments: const <ButtonSegment<int>>[
+                ButtonSegment<int>(
+                  value: 0,
+                  icon: Icon(Icons.touch_app),
+                  label: Text('Counting Pad'),
+                ),
+                ButtonSegment<int>(
+                  value: 1,
+                  icon: Icon(Icons.receipt_long),
+                  label: Text('Fares & List'),
+                ),
+              ],
+              selected: <int>{_selectedTabIndex},
+              onSelectionChanged: (Set<int> newSelection) {
+                setState(() {
+                  _selectedTabIndex = newSelection.first;
+                });
+              },
+            ),
+            const SizedBox(height: 18),
+
+            // Main Content Area based on Tab
+            if (_selectedTabIndex == 0) ...<Widget>[
+              // Big +1 / -1 buttons
+              CounterWidget(
+                canAlight: passengerState.onboardCount > 0,
+                onBoard: () {
+                  ref.read(passengerProvider.notifier).boardPassenger(
+                        tripId: activeTrip.id,
+                      );
+                },
+                onAlight: () {
+                  ref.read(passengerProvider.notifier).alightPassenger(
+                        tripId: activeTrip.id,
+                      );
+                },
+              ),
+            ] else ...<Widget>[
+              // Fare collection & list
+              FareTrackerWidget(
+                estimatedRevenue: passengerState.estimatedRevenue,
+                actualRevenue: passengerState.actualRevenue,
+                onQuickCollect: (double fare) {
+                  // Mark the first unpaid passenger as paid
+                  PassengerEvent? unpaid;
+                  for (final PassengerEvent e in passengerState.events) {
+                    if (e.eventType == EventType.board && !e.isPaid) {
+                      unpaid = e;
+                      break;
+                    }
+                  }
+                  if (unpaid != null && unpaid.id.isNotEmpty) {
+                    ref.read(passengerProvider.notifier).markFarePaid(
+                          eventId: unpaid.id,
+                          fare: fare,
+                        );
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+              PassengerList(
+                events: passengerState.events,
+                onToggleFare: (PassengerEvent event) {
+                  if (!event.isPaid) {
+                    ref.read(passengerProvider.notifier).markFarePaid(
+                          eventId: event.id,
+                          fare: event.fareAmount > 0 ? event.fareAmount : 15.0,
+                        );
+                  }
+                },
+              ),
+            ],
+            const SizedBox(height: 32),
+
+            // End Trip Button at the bottom
+            OutlinedButton.icon(
+              onPressed: () => _confirmEndTrip(activeTrip),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.dangerRed,
+                side: const BorderSide(color: AppTheme.dangerRed, width: 2),
+              ),
+              icon: const Icon(Icons.stop_circle_rounded),
+              label: const Text('COMPLETE TRIP'),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
