@@ -1,11 +1,7 @@
 import jwt from 'jsonwebtoken';
+import { env } from '@/config/env';
 import { AuthUser } from '@/types/express';
 import { Role } from '@/types/enums';
-
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'default_pasahero_access_secret';
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'default_pasahero_refresh_secret';
-const ACCESS_EXPIRES = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
-const REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES_IN || '7d';
 
 export interface TokenPayload {
   id: string;
@@ -13,6 +9,10 @@ export interface TokenPayload {
   role: Role;
   firstName?: string;
   lastName?: string;
+}
+
+interface VerifiedClaims extends AuthUser {
+  tokenType?: 'access' | 'refresh';
 }
 
 export const generateAccessToken = (user: TokenPayload): string => {
@@ -23,9 +23,10 @@ export const generateAccessToken = (user: TokenPayload): string => {
       role: user.role,
       firstName: user.firstName,
       lastName: user.lastName,
+      tokenType: 'access',
     },
-    ACCESS_SECRET,
-    { expiresIn: ACCESS_EXPIRES as any },
+    env.JWT_ACCESS_SECRET,
+    { expiresIn: env.JWT_ACCESS_EXPIRES_IN as any, algorithm: 'HS256' },
   );
 };
 
@@ -35,20 +36,33 @@ export const generateRefreshToken = (user: TokenPayload): string => {
       id: user.id,
       email: user.email,
       role: user.role,
+      tokenType: 'refresh',
     },
-    REFRESH_SECRET,
-    { expiresIn: REFRESH_EXPIRES as any },
+    env.JWT_REFRESH_SECRET,
+    { expiresIn: env.JWT_REFRESH_EXPIRES_IN as any, algorithm: 'HS256' },
   );
 };
 
 export const verifyAccessToken = (token: string): AuthUser => {
-  return jwt.verify(token, ACCESS_SECRET) as AuthUser;
+  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    algorithms: ['HS256'],
+  }) as VerifiedClaims;
+  if (decoded.tokenType && decoded.tokenType !== 'access') {
+    throw new Error('Invalid token type');
+  }
+  return decoded;
 };
 
 export const verifyRefreshToken = (token: string): AuthUser => {
-  return jwt.verify(token, REFRESH_SECRET) as AuthUser;
+  const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET, {
+    algorithms: ['HS256'],
+  }) as VerifiedClaims;
+  if (decoded.tokenType && decoded.tokenType !== 'refresh') {
+    throw new Error('Invalid token type');
+  }
+  return decoded;
 };
 
 export const verifyToken = (token: string, secret: string): any => {
-  return jwt.verify(token, secret);
+  return jwt.verify(token, secret, { algorithms: ['HS256'] });
 };

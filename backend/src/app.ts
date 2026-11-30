@@ -45,8 +45,13 @@ app.use(
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Global Rate Limiting
-app.use(env.API_PREFIX, apiRateLimiter);
+// Global Rate Limiting (skip high-frequency telemetry paths like GPS & CV)
+app.use(env.API_PREFIX, (req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/gps/update' || req.path.startsWith('/cv/')) {
+    return next();
+  }
+  return apiRateLimiter(req, res, next);
+});
 
 // Health Check
 app.get('/health', (_req: Request, res: Response) => {

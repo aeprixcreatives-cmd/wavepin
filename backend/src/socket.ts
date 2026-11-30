@@ -36,27 +36,32 @@ export const initSocket = (
     transports: ['websocket', 'polling'],
   });
 
-  // Socket Authentication Middleware
+  // Socket Authentication Middleware — require valid JWT
   io.use((socket: Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>, next) => {
     try {
+      const authHeader = socket.handshake.headers?.authorization;
       const token =
         socket.handshake.auth?.token ||
-        socket.handshake.headers?.authorization?.replace('Bearer ', '');
+        (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : undefined);
 
-      if (token) {
-        const user = verifyAccessToken(token);
-        socket.data.user = user;
+      if (!token) {
+        return next(new Error('Authentication token required'));
       }
+
+      const user = verifyAccessToken(token);
+      socket.data.user = user;
       next();
     } catch (error: any) {
       logger.warn(`Socket authentication failed for id ${socket.id}: ${error.message}`);
-      // Permit connection for public displays or reject if strict
-      next();
+      next(new Error('Invalid or expired authentication token'));
     }
   });
 
   io.on('connection', (socket) => {
-    const userId = socket.data.user?.id || 'anonymous';
+    const userId = socket.data.user?.id || 'unknown';
+    const userRole = socket.data.user?.role;
     logger.info(`🔌 Socket connected: ${socket.id} (User: ${userId})`);
 
     // Room subscription handlers
@@ -85,6 +90,10 @@ export const initSocket = (
     });
 
     socket.on('join:room', (room: string) => {
+      if (room === 'monitoring:alerts' && userRole !== 'ADMIN' && userRole !== 'OPERATOR') {
+        logger.warn(`Unauthorized join:room attempt to ${room} by ${userId}`);
+        return;
+      }
       socket.join(room);
       logger.debug(`Socket ${socket.id} joined custom room: ${room}`);
     });

@@ -16,32 +16,54 @@ export class GpsService {
 
     const recordedTime = input.timestamp ? new Date(input.timestamp) : new Date();
 
-    // 1. Save GPS log to TimescaleDB / Postgres table
-    const log = await prisma.gpsLog.create({
-      data: {
-        vehicleId: input.vehicleId,
-        tripId: input.tripId || null,
-        latitude: input.latitude,
-        longitude: input.longitude,
-        speed: input.speed || null,
-        heading: input.heading || null,
-        timestamp: recordedTime,
-      },
+    if (input.tripId) {
+      const trip = await prisma.trip.findUnique({
+        where: { id: input.tripId },
+        select: { id: true, vehicleId: true },
+      });
+      if (!trip) {
+        throw new AppError(404, 'Trip not found');
+      }
+      if (trip.vehicleId !== input.vehicleId) {
+        throw new AppError(400, 'Trip does not belong to this vehicle');
+      }
+    }
+
+    const shouldUpdateVehiclePos =
+      !vehicle.lastLocationUpdate || recordedTime >= vehicle.lastLocationUpdate;
+
+    const log = await prisma.$transaction(async (tx) => {
+      // 1. Save GPS log
+      const createdLog = await tx.gpsLog.create({
+        data: {
+          vehicleId: input.vehicleId,
+          tripId: input.tripId || null,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          speed: input.speed || null,
+          heading: input.heading || null,
+          timestamp: recordedTime,
+        },
+      });
+
+      // 2. Only update vehicle current position if timestamp is newer than last known
+      if (shouldUpdateVehiclePos) {
+        await tx.vehicle.update({
+          where: { id: input.vehicleId },
+          data: {
+            currentLat: input.latitude,
+            currentLng: input.longitude,
+            lastLocationUpdate: recordedTime,
+          },
+        });
+      }
+
+      return createdLog;
     });
 
-    // 2. Update vehicle current position
-    await prisma.vehicle.update({
-      where: { id: input.vehicleId },
-      data: {
-        currentLat: input.latitude,
-        currentLng: input.longitude,
-        lastLocationUpdate: recordedTime,
-      },
-    });
-
-    // 3. Emit real-time vehicle:location event
+    // 3. Emit real-time vehicle:location event only for latest position
     const io = getSocketServer();
-    if (io) {
+    if (io && shouldUpdateVehiclePos) {
       io.to(`vehicle:${input.vehicleId}`).emit('vehicle:location', {
         vehicleId: input.vehicleId,
         tripId: input.tripId || undefined,

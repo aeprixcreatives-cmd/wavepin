@@ -4,56 +4,65 @@ import { getSocketServer } from '@/socket';
 import { reconciliationQueue } from '@/jobs/reconciliation.job';
 import { parsePaginationParams, formatPaginatedResponse } from '@/utils/pagination';
 import { ManualCountEventInput, FarePaymentEventInput } from './events.schema';
-import { EventSource, EventDirection } from '@/types/enums';
+import { EventSource, EventDirection, TripStatus } from '@/types/enums';
 
 export class PassengerEventsService {
   async recordManualCount(input: ManualCountEventInput, conductorId?: string) {
-    const trip = await prisma.trip.findUnique({
-      where: { id: input.tripId },
-    });
-
-    if (!trip) {
-      throw new AppError(404, 'Trip not found');
-    }
-
-    // 1. Create passenger event record
-    const event = await prisma.passengerEvent.create({
-      data: {
-        tripId: input.tripId,
-        source: EventSource.MANUAL,
-        direction: input.direction,
-        count: input.count,
-        latitude: input.latitude || null,
-        longitude: input.longitude || null,
-        conductorId: conductorId || null,
-      },
-    });
-
-    // 2. Update trip counters
     const isBoarding = input.direction === EventDirection.BOARDING;
     const delta = isBoarding ? input.count : -input.count;
 
-    const currentOccupancy = Math.max(
-      0,
-      trip.totalBoarded - trip.totalAlighted + delta,
-    );
-    const maxOccupancy = Math.max(trip.maxOccupancy, currentOccupancy);
+    const { event, vehicleId, currentOccupancy } = await prisma.$transaction(async (tx) => {
+      const trip = await tx.trip.findUnique({
+        where: { id: input.tripId },
+      });
 
-    await prisma.trip.update({
-      where: { id: input.tripId },
-      data: {
-        totalBoarded: isBoarding ? { increment: input.count } : undefined,
-        totalAlighted: !isBoarding ? { increment: input.count } : undefined,
-        maxOccupancy,
-      },
+      if (!trip) {
+        throw new AppError(404, 'Trip not found');
+      }
+
+      if (trip.status !== TripStatus.IN_PROGRESS) {
+        throw new AppError(400, `Cannot record event for trip with status '${trip.status}'`);
+      }
+
+      const createdEvent = await tx.passengerEvent.create({
+        data: {
+          tripId: input.tripId,
+          source: EventSource.MANUAL,
+          direction: input.direction,
+          count: input.count,
+          latitude: input.latitude || null,
+          longitude: input.longitude || null,
+          conductorId: conductorId || null,
+        },
+      });
+
+      const nextBoarded = trip.totalBoarded + (isBoarding ? input.count : 0);
+      const nextAlighted = trip.totalAlighted + (!isBoarding ? input.count : 0);
+      const occupancy = Math.max(0, nextBoarded - nextAlighted);
+      const maxOccupancy = Math.max(trip.maxOccupancy, occupancy);
+
+      await tx.trip.update({
+        where: { id: input.tripId },
+        data: {
+          totalBoarded: isBoarding ? { increment: input.count } : undefined,
+          totalAlighted: !isBoarding ? { increment: input.count } : undefined,
+          maxOccupancy,
+        },
+      });
+
+      return {
+        event: createdEvent,
+        vehicleId: trip.vehicleId,
+        currentOccupancy: occupancy,
+      };
     });
 
-    // 3. Emit real-time passenger:update via Socket.IO
+    // Emit real-time passenger:update via Socket.IO
     const io = getSocketServer();
     if (io) {
       io.to(`trip:${input.tripId}`).emit('passenger:update', {
         tripId: input.tripId,
-        vehicleId: trip.vehicleId,
+        vehicleId,
         currentCount: currentOccupancy,
         delta,
         direction: input.direction,
@@ -62,48 +71,60 @@ export class PassengerEventsService {
       });
     }
 
-    // 4. Trigger reconciliation job in Bull queue
+    // Trigger deduplicated reconciliation job in Bull queue
     await reconciliationQueue.add(
       {
         tripId: input.tripId,
-        vehicleId: trip.vehicleId,
+        vehicleId,
         triggeredAt: new Date().toISOString(),
       },
-      { delay: 3000 }, // Brief debounce delay to bundle simultaneous entries
+      {
+        jobId: `reconcile-${input.tripId}`,
+        delay: 3000,
+        removeOnComplete: true,
+        removeOnFail: 50,
+      },
     );
 
     return event;
   }
 
   async recordFarePayment(input: FarePaymentEventInput, conductorId?: string) {
-    const trip = await prisma.trip.findUnique({
-      where: { id: input.tripId },
-    });
+    const { event, vehicleId } = await prisma.$transaction(async (tx) => {
+      const trip = await tx.trip.findUnique({
+        where: { id: input.tripId },
+      });
 
-    if (!trip) {
-      throw new AppError(404, 'Trip not found');
-    }
+      if (!trip) {
+        throw new AppError(404, 'Trip not found');
+      }
 
-    const event = await prisma.passengerEvent.create({
-      data: {
-        tripId: input.tripId,
-        source: EventSource.MANUAL,
-        direction: EventDirection.BOARDING,
-        count: input.passengerCount,
-        fareType: input.fareType,
-        fareAmount: input.fareAmount,
-        latitude: input.latitude || null,
-        longitude: input.longitude || null,
-        conductorId: conductorId || null,
-      },
-    });
+      if (trip.status !== TripStatus.IN_PROGRESS) {
+        throw new AppError(400, `Cannot record fare for trip with status '${trip.status}'`);
+      }
 
-    // Increment estimated trip revenue
-    await prisma.trip.update({
-      where: { id: input.tripId },
-      data: {
-        revenueEstimated: { increment: input.fareAmount },
-      },
+      const createdEvent = await tx.passengerEvent.create({
+        data: {
+          tripId: input.tripId,
+          source: EventSource.MANUAL,
+          direction: EventDirection.BOARDING,
+          count: input.passengerCount,
+          fareType: input.fareType,
+          fareAmount: input.fareAmount,
+          latitude: input.latitude || null,
+          longitude: input.longitude || null,
+          conductorId: conductorId || null,
+        },
+      });
+
+      await tx.trip.update({
+        where: { id: input.tripId },
+        data: {
+          revenueEstimated: { increment: input.fareAmount },
+        },
+      });
+
+      return { event: createdEvent, vehicleId: trip.vehicleId };
     });
 
     // Emit fare:collected socket event
@@ -111,7 +132,7 @@ export class PassengerEventsService {
     if (io) {
       io.to(`trip:${input.tripId}`).emit('fare:collected', {
         tripId: input.tripId,
-        vehicleId: trip.vehicleId,
+        vehicleId,
         fareType: input.fareType,
         amount: input.fareAmount,
         count: input.passengerCount,
@@ -180,15 +201,19 @@ export class PassengerEventsService {
       .filter((e) => e.source === EventSource.COMPUTER_VISION && e.direction === EventDirection.ALIGHTING)
       .reduce((sum, e) => sum + e.count, 0);
 
-    const currentOccupancy = Math.max(0, manualBoarded - manualAlighted);
+    const currentOccupancy = Math.max(
+      0,
+      trip.initialPassengerCount + manualBoarded - manualAlighted,
+    );
+    const capacity = trip.vehicle.capacity || 0;
 
     return {
       tripId,
       status: trip.status,
       currentOccupancy,
       maxOccupancy: trip.maxOccupancy,
-      vehicleCapacity: trip.vehicle.capacity,
-      occupancyRate: (currentOccupancy / trip.vehicle.capacity) * 100,
+      vehicleCapacity: capacity,
+      occupancyRate: capacity > 0 ? (currentOccupancy / capacity) * 100 : 0,
       counts: {
         manual: { boarded: manualBoarded, alighted: manualAlighted },
         cv: { boarded: cvBoarded, alighted: cvAlighted },

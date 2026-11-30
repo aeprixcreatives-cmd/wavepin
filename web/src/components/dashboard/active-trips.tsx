@@ -20,32 +20,40 @@ export function ActiveTrips() {
   const [trips, setTrips] = useState<ActiveTripItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchActiveTrips = async () => {
-    try {
-      const res = await api.get("/trips/active");
-      const rawTrips = res.data?.data?.trips || [];
-      const mapped: ActiveTripItem[] = rawTrips.map((t: any) => ({
-        id: t.id,
-        vehicle: t.vehicle?.plateNumber || t.vehicleId?.slice(0, 8) || "Vehicle",
-        route: t.route?.name || t.route?.code || "Active Route",
-        occupancy: Math.max(0, (t.totalBoarded || 0) - (t.totalAlighted || 0)),
-        capacity: t.vehicle?.capacity || 30,
-        started: t.startTime
-          ? new Date(t.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "Active",
-      }));
-      setTrips(mapped);
-    } catch {
-      setTrips([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    const subscribedTrips = new Set<string>();
+    const socket = getSocket();
+
+    const fetchActiveTrips = async () => {
+      try {
+        const res = await api.get("/trips/active");
+        const rawTrips = res.data?.data?.trips || [];
+        const mapped: ActiveTripItem[] = rawTrips.map((t: any) => {
+          if (t?.id && !subscribedTrips.has(t.id)) {
+            subscribedTrips.add(t.id);
+            socket.emit("subscribe:trip", t.id);
+          }
+          return {
+            id: t.id,
+            vehicle: t.vehicle?.plateNumber || t.vehicleId?.slice(0, 8) || "Vehicle",
+            route: t.route?.name || t.route?.code || "Active Route",
+            occupancy: Math.max(0, (t.totalBoarded || 0) - (t.totalAlighted || 0)),
+            capacity: t.vehicle?.capacity || 30,
+            started: t.startTime
+              ? new Date(t.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "Active",
+          };
+        });
+        setTrips(mapped);
+      } catch {
+        setTrips([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
     fetchActiveTrips();
 
-    const socket = getSocket();
     const handleTripChange = () => fetchActiveTrips();
     const handlePassengerUpdate = (payload: any) => {
       setTrips((prev) =>
@@ -63,6 +71,7 @@ export function ActiveTrips() {
       socket.off("trip:started", handleTripChange);
       socket.off("trip:ended", handleTripChange);
       socket.off("passenger:update", handlePassengerUpdate);
+      subscribedTrips.forEach((tripId) => socket.emit("unsubscribe:trip", tripId));
     };
   }, []);
 

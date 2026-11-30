@@ -1,14 +1,48 @@
 "use client";
 
-import Link from "next/link";
-import { Bus, ShieldAlert, LogOut } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Bus, LogOut } from "lucide-react";
 import { NavLinks } from "./nav-links";
+import { api } from "@/lib/api";
+import { disconnectSocket } from "@/lib/socket";
 
 interface SidebarProps {
   role?: "operator" | "admin";
 }
 
 export function Sidebar({ role = "operator" }: SidebarProps) {
+  const router = useRouter();
+  const [userEmail, setUserEmail] = useState(
+    role === "admin" ? "admin@pasahero.ph" : "operator@pasahero.ph"
+  );
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("pasahero_user");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.email) setUserEmail(parsed.email);
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }, []);
+
+  const handleSignOut = async () => {
+    try {
+      await api.post("/auth/logout");
+    } catch {
+      // Ignore logout request failures
+    } finally {
+      localStorage.removeItem("pasahero_token");
+      localStorage.removeItem("pasahero_refresh_token");
+      localStorage.removeItem("pasahero_user");
+      disconnectSocket();
+      router.push("/login");
+    }
+  };
+
   return (
     <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 z-30 border-r bg-card">
       <div className="flex flex-col flex-1 min-h-0">
@@ -35,16 +69,17 @@ export function Sidebar({ role = "operator" }: SidebarProps) {
           <div className="text-xs text-muted-foreground px-2">
             <div>Logged in as:</div>
             <div className="font-semibold text-foreground truncate">
-              {role === "admin" ? "admin@pasahero.ph" : "operator@pasahero.ph"}
+              {userEmail}
             </div>
           </div>
-          <Link
-            href="/login"
-            className="flex items-center gap-2 px-2 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-md transition"
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full flex items-center gap-2 px-2 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-md transition"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
-          </Link>
+          </button>
         </div>
       </div>
     </aside>

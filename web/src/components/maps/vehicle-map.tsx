@@ -1,10 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { VehicleMarker, VehicleMarkerData } from "./vehicle-marker";
-import { RoutePolyline } from "./route-polyline";
 import { api } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
+
+const LeafletMapInner = dynamic(() => import("./leaflet-map-inner"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-full flex items-center justify-center bg-slate-100 dark:bg-slate-900 text-muted-foreground text-sm">
+      Loading OpenStreetMap telemetry...
+    </div>
+  ),
+});
 
 interface VehicleMapProps {
   height?: string | number;
@@ -16,13 +25,15 @@ interface VehicleMapProps {
 export function VehicleMap({
   height = "100%",
   showControls = false,
+  selectedVehicleId,
   className,
 }: VehicleMapProps) {
-  const [mounted, setMounted] = useState(false);
   const [vehicles, setVehicles] = useState<VehicleMarkerData[]>([]);
 
   useEffect(() => {
-    setMounted(true);
+    const subscribedVehicles = new Set<string>();
+    const subscribedTrips = new Set<string>();
+    const socket = getSocket();
 
     const fetchVehicles = async () => {
       try {
@@ -35,6 +46,14 @@ export function VehicleMap({
 
         const mapped: VehicleMarkerData[] = rawVehicles.map((v: any) => {
           const activeTrip = activeTrips.find((t: any) => t.vehicleId === v.id);
+          if (v?.id && !subscribedVehicles.has(v.id)) {
+            subscribedVehicles.add(v.id);
+            socket.emit("subscribe:vehicle", v.id);
+          }
+          if (activeTrip?.id && !subscribedTrips.has(activeTrip.id)) {
+            subscribedTrips.add(activeTrip.id);
+            socket.emit("subscribe:trip", activeTrip.id);
+          }
           return {
             id: v.id,
             plateNumber: v.plateNumber,
@@ -47,19 +66,18 @@ export function VehicleMap({
             route: activeTrip?.route?.name || v.type || "Idle",
           };
         });
-        setVehicles(mapped);
-
-        const socket = getSocket();
-        mapped.forEach((v) => socket.emit("subscribe:vehicle", v.id));
+        setVehicles(
+          selectedVehicleId
+            ? mapped.filter((v) => v.id === selectedVehicleId)
+            : mapped
+        );
       } catch {
-        // Fallback if unauthenticated
         setVehicles([]);
       }
     };
 
     fetchVehicles();
 
-    const socket = getSocket();
     const handleLocation = (payload: any) => {
       setVehicles((prev) =>
         prev.map((v) =>
@@ -78,15 +96,22 @@ export function VehicleMap({
         )
       );
     };
+    const handleTripChange = () => fetchVehicles();
 
     socket.on("vehicle:location", handleLocation);
     socket.on("passenger:update", handlePassenger);
+    socket.on("trip:started", handleTripChange);
+    socket.on("trip:ended", handleTripChange);
 
     return () => {
       socket.off("vehicle:location", handleLocation);
       socket.off("passenger:update", handlePassenger);
+      socket.off("trip:started", handleTripChange);
+      socket.off("trip:ended", handleTripChange);
+      subscribedVehicles.forEach((id) => socket.emit("unsubscribe:vehicle", id));
+      subscribedTrips.forEach((id) => socket.emit("unsubscribe:trip", id));
     };
-  }, []);
+  }, [selectedVehicleId]);
 
   const waypoints: [number, number][] = [
     [14.6538, 121.0532],
@@ -96,41 +121,25 @@ export function VehicleMap({
     [14.5988, 120.9837],
   ];
 
-  if (!mounted) {
-    return (
-      <div
-        className="w-full flex items-center justify-center bg-slate-100 dark:bg-slate-900 text-muted-foreground text-sm"
-        style={{ height }}
-      >
-        Loading live map telemetry...
-      </div>
-    );
-  }
-
   return (
     <div
-      className={`relative w-full overflow-hidden bg-slate-950 text-white rounded-lg ${className ?? ""}`}
+      className={`relative w-full overflow-hidden rounded-lg border ${className ?? ""}`}
       style={{ height }}
     >
-      <div className="absolute inset-0 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:16px_16px] opacity-40" />
+      <LeafletMapInner vehicles={vehicles} waypoints={waypoints} />
 
-      <RoutePolyline waypoints={waypoints} routeName="Metro Manila Fleet Grid" />
-
-      <div className="relative z-10 w-full h-full p-4 flex flex-col justify-between pointer-events-none">
-        {showControls && (
-          <div className="flex justify-between items-start pointer-events-auto">
-            <div className="bg-background/90 text-foreground backdrop-blur px-3 py-1.5 rounded-lg border text-xs shadow-md">
-              <span className="font-semibold">Metro Manila Transit Grid</span> • Active Telemetry ({vehicles.length} Vehicles)
-            </div>
+      {showControls && (
+        <div className="pointer-events-none absolute top-3 right-3 z-[400] flex flex-col gap-2 max-w-xs">
+          <div className="pointer-events-auto bg-background/95 text-foreground backdrop-blur px-3 py-1.5 rounded-lg border text-xs shadow-md">
+            <span className="font-semibold">Live OpenStreetMap Fleet</span> • {vehicles.length} Vehicle(s)
           </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pointer-events-auto mt-auto">
-          {vehicles.map((vehicle) => (
-            <VehicleMarker key={vehicle.id} vehicle={vehicle} />
-          ))}
+          <div className="pointer-events-auto space-y-2 max-h-60 overflow-y-auto">
+            {vehicles.map((vehicle) => (
+              <VehicleMarker key={vehicle.id} vehicle={vehicle} />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

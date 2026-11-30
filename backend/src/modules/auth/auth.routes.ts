@@ -23,6 +23,7 @@ router.post(
 
 router.post(
   '/refresh',
+  authRateLimiter,
   validate(refreshTokenSchema),
   authController.refresh.bind(authController),
 );

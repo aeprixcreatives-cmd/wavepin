@@ -19,30 +19,33 @@ export function AlertFeed() {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchAlerts = async () => {
-    try {
-      const res = await api.get("/discrepancies?limit=5");
-      const raw = res.data?.data?.discrepancies || res.data?.data || [];
-      const mapped: AlertItem[] = (Array.isArray(raw) ? raw : []).slice(0, 5).map((a: any) => ({
-        id: a.id,
-        vehicle: a.vehicle?.plateNumber || a.vehicleId?.slice(0, 8) || "Vehicle",
-        text: `Manual (${a.manualCount ?? 0}) vs CV (${a.cvCount ?? 0}) • Δ ${a.discrepancy ?? 0}`,
-        severity: (a.severity || "medium").toLowerCase(),
-        time: a.createdAt
-          ? new Date(a.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "Recent",
-      }));
-      setAlerts(mapped);
-    } catch {
-      setAlerts([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchAlerts();
     const socket = getSocket();
+
+    const fetchAlerts = async () => {
+      try {
+        const res = await api.get("/discrepancies?limit=5");
+        const raw = res.data?.data || [];
+        const mapped: AlertItem[] = (Array.isArray(raw) ? raw : []).slice(0, 5).map((a: any) => ({
+          id: a.id,
+          vehicle: a.vehicle?.plateNumber || a.vehicleId?.slice(0, 8) || "Vehicle",
+          text: `Manual (${a.manualCount ?? 0}) vs CV (${a.cvCount ?? 0}) • Δ ${a.diffCount ?? a.discrepancy ?? 0}`,
+          severity: (a.severity || "medium").toLowerCase(),
+          time: a.createdAt
+            ? new Date(a.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+            : "Recent",
+        }));
+        setAlerts(mapped);
+      } catch {
+        setAlerts([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchAlerts();
+    socket.emit("join:room", "monitoring:alerts");
+
     const onAlert = () => fetchAlerts();
     socket.on("discrepancy:alert", onAlert);
     return () => {

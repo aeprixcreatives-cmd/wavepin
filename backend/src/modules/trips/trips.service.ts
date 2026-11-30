@@ -8,14 +8,21 @@ import { TripStatus } from '@/types/enums';
 
 export class TripsService {
   async startTrip(input: StartTripInput) {
-    // Check if vehicle currently has an active trip
-    const activeTrip = await prisma.trip.findFirst({
-      where: {
-        vehicleId: input.vehicleId,
-        status: TripStatus.IN_PROGRESS,
-      },
-    });
+    const [vehicle, route, driver, activeTrip] = await Promise.all([
+      prisma.vehicle.findUnique({ where: { id: input.vehicleId } }),
+      prisma.route.findUnique({ where: { id: input.routeId } }),
+      prisma.user.findUnique({ where: { id: input.driverId } }),
+      prisma.trip.findFirst({
+        where: {
+          vehicleId: input.vehicleId,
+          status: TripStatus.IN_PROGRESS,
+        },
+      }),
+    ]);
 
+    if (!vehicle) throw new AppError(404, 'Vehicle not found');
+    if (!route) throw new AppError(404, 'Route not found');
+    if (!driver) throw new AppError(404, 'Driver not found');
     if (activeTrip) {
       throw new AppError(400, 'This vehicle already has an active trip in progress');
     }
@@ -61,24 +68,25 @@ export class TripsService {
   }
 
   async endTrip(id: string) {
-    const trip = await prisma.trip.findUnique({
-      where: { id },
-    });
-
-    if (!trip) {
-      throw new AppError(404, 'Trip not found');
-    }
-
-    if (trip.status !== TripStatus.IN_PROGRESS) {
-      throw new AppError(400, `Cannot end trip with status '${trip.status}'`);
-    }
-
-    const updatedTrip = await prisma.trip.update({
-      where: { id },
+    const endTime = new Date();
+    const { count } = await prisma.trip.updateMany({
+      where: { id, status: TripStatus.IN_PROGRESS },
       data: {
         status: TripStatus.COMPLETED,
-        endTime: new Date(),
+        endTime,
       },
+    });
+
+    if (count === 0) {
+      const existing = await prisma.trip.findUnique({ where: { id } });
+      if (!existing) {
+        throw new AppError(404, 'Trip not found');
+      }
+      throw new AppError(400, `Cannot end trip with status '${existing.status}'`);
+    }
+
+    const updatedTrip = await prisma.trip.findUniqueOrThrow({
+      where: { id },
       include: {
         vehicle: true,
         route: true,
@@ -86,7 +94,7 @@ export class TripsService {
     });
 
     // Enqueue end-of-trip aggregation background job
-    await tripSummaryQueue.add({ tripId: id });
+    await tripSummaryQueue.add({ tripId: id }, { jobId: `summary-${id}`, removeOnComplete: true });
 
     return updatedTrip;
   }

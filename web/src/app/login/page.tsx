@@ -27,7 +27,7 @@ export default function LoginPage() {
       }
       localStorage.setItem("pasahero_user", JSON.stringify(user));
 
-      if (user.role === "ADMIN" || portal === "admin") {
+      if (user.role === "ADMIN") {
         router.push("/users");
       } else {
         router.push("/dashboard");
