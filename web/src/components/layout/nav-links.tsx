@@ -40,7 +40,7 @@ export function NavLinks({ role = "operator", className, onItemClick }: NavLinks
   const adminLinks = [
     { href: "/users", label: "Users", icon: Users },
     { href: "/fare-config", label: "Fare Config", icon: DollarSign },
-    { href: "/vehicles", label: "Fleet Config", icon: Bus },
+    { href: "/fleet-config", label: "Fleet Config", icon: Bus },
     { href: "/routes", label: "Routes", icon: Route },
     { href: "/system", label: "System Health", icon: Activity },
     { href: "/audit-log", label: "Audit Log", icon: History },

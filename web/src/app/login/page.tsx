@@ -1,13 +1,46 @@
-import type { Metadata } from "next";
-import Link from "next/link";
-import { Bus } from "lucide-react";
+"use client";
 
-export const metadata: Metadata = {
-  title: "Sign In",
-  description: "Sign in to PasaHero passenger monitoring system",
-};
+import React, { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Bus } from "lucide-react";
+import { api } from "@/lib/api";
 
 export default function LoginPage() {
+  const router = useRouter();
+  const [email, setEmail] = useState("operator@pasahero.ph");
+  const [password, setPassword] = useState("PasaHero2024!");
+  const [portal, setPortal] = useState("operator");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await api.post("/auth/login", { email, password });
+      const { accessToken, refreshToken, user } = res.data.data;
+      localStorage.setItem("pasahero_token", accessToken);
+      if (refreshToken) {
+        localStorage.setItem("pasahero_refresh_token", refreshToken);
+      }
+      localStorage.setItem("pasahero_user", JSON.stringify(user));
+
+      if (user.role === "ADMIN" || portal === "admin") {
+        router.push("/users");
+      } else {
+        router.push("/dashboard");
+      }
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.message || "Invalid email or password. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="flex min-h-screen items-center justify-center p-4 bg-muted/30">
       <div className="w-full max-w-md space-y-6 bg-card p-8 rounded-xl border shadow-sm">
@@ -21,7 +54,13 @@ export default function LoginPage() {
           </p>
         </div>
 
-        <form className="space-y-4">
+        {error && (
+          <div className="p-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-md">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1 text-left">
             <label className="text-sm font-medium text-foreground" htmlFor="email">
               Email Address
@@ -29,9 +68,11 @@ export default function LoginPage() {
             <input
               id="email"
               type="email"
+              required
               placeholder="operator@pasahero.ph"
               className="w-full px-3 py-2 border rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              defaultValue="operator@pasahero.ph"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
 
@@ -47,8 +88,10 @@ export default function LoginPage() {
             <input
               id="password"
               type="password"
+              required
               className="w-full px-3 py-2 border rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              defaultValue="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
             />
           </div>
 
@@ -58,6 +101,8 @@ export default function LoginPage() {
             </label>
             <select
               id="role"
+              value={portal}
+              onChange={(e) => setPortal(e.target.value)}
               className="w-full px-3 py-2 border rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
             >
               <option value="operator">Operator Portal</option>
@@ -67,9 +112,10 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            className="w-full py-2.5 px-4 bg-primary text-white font-medium rounded-md hover:bg-primary/90 transition shadow-sm"
+            disabled={loading}
+            className="w-full py-2.5 px-4 bg-primary text-white font-medium rounded-md hover:bg-primary/90 transition shadow-sm disabled:opacity-60"
           >
-            Sign In
+            {loading ? "Signing in..." : "Sign In"}
           </button>
         </form>
 

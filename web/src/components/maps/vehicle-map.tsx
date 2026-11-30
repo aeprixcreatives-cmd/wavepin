@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { VehicleMarker } from "./vehicle-marker";
+import { VehicleMarker, VehicleMarkerData } from "./vehicle-marker";
 import { RoutePolyline } from "./route-polyline";
+import { api } from "@/lib/api";
+import { getSocket } from "@/lib/socket";
 
 interface VehicleMapProps {
   height?: string | number;
@@ -14,28 +16,84 @@ interface VehicleMapProps {
 export function VehicleMap({
   height = "100%",
   showControls = false,
-  selectedVehicleId,
   className,
 }: VehicleMapProps) {
   const [mounted, setMounted] = useState(false);
+  const [vehicles, setVehicles] = useState<VehicleMarkerData[]>([]);
 
   useEffect(() => {
     setMounted(true);
+
+    const fetchVehicles = async () => {
+      try {
+        const [vehiclesRes, tripsRes] = await Promise.all([
+          api.get("/vehicles"),
+          api.get("/trips/active").catch(() => ({ data: { data: { trips: [] } } })),
+        ]);
+        const rawVehicles = vehiclesRes.data?.data || [];
+        const activeTrips = tripsRes.data?.data?.trips || [];
+
+        const mapped: VehicleMarkerData[] = rawVehicles.map((v: any) => {
+          const activeTrip = activeTrips.find((t: any) => t.vehicleId === v.id);
+          return {
+            id: v.id,
+            plateNumber: v.plateNumber,
+            lat: v.currentLat ?? 14.6205,
+            lng: v.currentLng ?? 121.0532,
+            occupancy: activeTrip
+              ? Math.max(0, (activeTrip.totalBoarded || 0) - (activeTrip.totalAlighted || 0))
+              : 0,
+            capacity: v.capacity || 30,
+            route: activeTrip?.route?.name || v.type || "Idle",
+          };
+        });
+        setVehicles(mapped);
+
+        const socket = getSocket();
+        mapped.forEach((v) => socket.emit("subscribe:vehicle", v.id));
+      } catch {
+        // Fallback if unauthenticated
+        setVehicles([]);
+      }
+    };
+
+    fetchVehicles();
+
+    const socket = getSocket();
+    const handleLocation = (payload: any) => {
+      setVehicles((prev) =>
+        prev.map((v) =>
+          v.id === payload.vehicleId
+            ? { ...v, lat: payload.latitude ?? v.lat, lng: payload.longitude ?? v.lng }
+            : v
+        )
+      );
+    };
+    const handlePassenger = (payload: any) => {
+      setVehicles((prev) =>
+        prev.map((v) =>
+          v.id === payload.vehicleId
+            ? { ...v, occupancy: payload.currentCount ?? v.occupancy }
+            : v
+        )
+      );
+    };
+
+    socket.on("vehicle:location", handleLocation);
+    socket.on("passenger:update", handlePassenger);
+
+    return () => {
+      socket.off("vehicle:location", handleLocation);
+      socket.off("passenger:update", handlePassenger);
+    };
   }, []);
 
-  // Placeholder coordinates for Metro Manila / Cubao - Antipolo route
-  const mockVehicles = [
-    { id: "v-01", plateNumber: "NDB-1024", lat: 14.6205, lng: 121.0532, occupancy: 24, capacity: 30, route: "Cubao - Antipolo" },
-    { id: "v-02", plateNumber: "ABC-5678", lat: 14.5855, lng: 121.0612, occupancy: 18, capacity: 26, route: "EDSA Carousel" },
-    { id: "v-03", plateNumber: "NCR-3421", lat: 14.6310, lng: 121.1120, occupancy: 27, capacity: 28, route: "Cubao - Antipolo" },
-  ];
-
-  const mockWaypoints: [number, number][] = [
-    [14.6205, 121.0532],
-    [14.6280, 121.0740],
-    [14.6260, 121.1000],
-    [14.6230, 121.1250],
-    [14.5870, 121.1760],
+  const waypoints: [number, number][] = [
+    [14.6538, 121.0532],
+    [14.6429, 121.0384],
+    [14.6191, 121.0016],
+    [14.6083, 120.9897],
+    [14.5988, 120.9837],
   ];
 
   if (!mounted) {
@@ -54,33 +112,21 @@ export function VehicleMap({
       className={`relative w-full overflow-hidden bg-slate-950 text-white rounded-lg ${className ?? ""}`}
       style={{ height }}
     >
-      {/* Map visual canvas placeholder / simulated reactive map */}
       <div className="absolute inset-0 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:16px_16px] opacity-40" />
 
-      {/* Route vector representation */}
-      <RoutePolyline waypoints={mockWaypoints} routeName="Route 4: Cubao - Antipolo" />
+      <RoutePolyline waypoints={waypoints} routeName="Metro Manila Fleet Grid" />
 
-      {/* Vehicles overlay */}
       <div className="relative z-10 w-full h-full p-4 flex flex-col justify-between pointer-events-none">
         {showControls && (
           <div className="flex justify-between items-start pointer-events-auto">
             <div className="bg-background/90 text-foreground backdrop-blur px-3 py-1.5 rounded-lg border text-xs shadow-md">
-              <span className="font-semibold">Metro Manila Transit Grid</span> • Active Telemetry (3 Vehicles)
-            </div>
-            <div className="flex gap-2">
-              <button className="px-2.5 py-1 bg-background text-foreground text-xs rounded border shadow-sm hover:bg-muted">
-                Zoom +
-              </button>
-              <button className="px-2.5 py-1 bg-background text-foreground text-xs rounded border shadow-sm hover:bg-muted">
-                Zoom -
-              </button>
+              <span className="font-semibold">Metro Manila Transit Grid</span> • Active Telemetry ({vehicles.length} Vehicles)
             </div>
           </div>
         )}
 
-        {/* Vehicle markers container */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pointer-events-auto mt-auto">
-          {mockVehicles.map((vehicle) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pointer-events-auto mt-auto">
+          {vehicles.map((vehicle) => (
             <VehicleMarker key={vehicle.id} vehicle={vehicle} />
           ))}
         </div>

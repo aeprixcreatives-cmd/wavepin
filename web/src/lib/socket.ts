@@ -4,8 +4,11 @@ let socket: Socket | null = null;
 
 export const getSocket = (): Socket => {
   if (!socket) {
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:5000";
+    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:4000";
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("pasahero_token") : null;
     socket = io(wsUrl, {
+      auth: token ? { token } : undefined,
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: 5,

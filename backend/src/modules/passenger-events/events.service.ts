@@ -160,7 +160,12 @@ export class PassengerEventsService {
     });
 
     const manualBoarded = events
-      .filter((e) => e.source === EventSource.MANUAL && e.direction === EventDirection.BOARDING)
+      .filter(
+        (e) =>
+          e.source === EventSource.MANUAL &&
+          e.direction === EventDirection.BOARDING &&
+          e.fareAmount === null,
+      )
       .reduce((sum, e) => sum + e.count, 0);
 
     const manualAlighted = events
