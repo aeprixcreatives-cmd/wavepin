@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'package:path/path.dart';
 
 /// SQLite Database Manager for offline storage in PasaHero mobile app
@@ -18,6 +20,15 @@ class AppDatabase {
   }
 
   Future<Database> _initDatabase() async {
+    if (kIsWeb) {
+      databaseFactory = databaseFactoryFfiWeb;
+      return await openDatabase(
+        _dbName,
+        version: _dbVersion,
+        onCreate: _onCreate,
+      );
+    }
+
     final String dbPath = await getDatabasesPath();
     final String path = join(dbPath, _dbName);
 

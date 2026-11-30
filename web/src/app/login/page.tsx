@@ -19,7 +19,7 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await api.post("/auth/login", { email, password });
+      const res = await api.post("/auth/login", { email: email.trim(), password });
       const { accessToken, refreshToken, user } = res.data.data;
       localStorage.setItem("pasahero_token", accessToken);
       if (refreshToken) {
@@ -102,7 +102,14 @@ export default function LoginPage() {
             <select
               id="role"
               value={portal}
-              onChange={(e) => setPortal(e.target.value)}
+              onChange={(e) => {
+                const nextPortal = e.target.value;
+                setPortal(nextPortal);
+                if (email === "operator@pasahero.ph" || email === "admin@pasahero.ph" || !email) {
+                  setEmail(nextPortal === "admin" ? "admin@pasahero.ph" : "operator@pasahero.ph");
+                  setPassword("PasaHero2024!");
+                }
+              }}
               className="w-full px-3 py-2 border rounded-md bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
             >
               <option value="operator">Operator Portal</option>

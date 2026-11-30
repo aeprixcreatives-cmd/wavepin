@@ -41,5 +41,8 @@ venv/
 .DS_Store
 .vscode/
 .idea/
+*.iml
 *.swp
 *.swo
+mobile/android/.gradle/
+mobile/android/local.properties

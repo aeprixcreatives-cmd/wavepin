@@ -19,6 +19,7 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   bool _isLoadingOptions = true;
+  String? _loadError;
   List<Map<String, String>> _routes = <Map<String, String>>[];
   List<Map<String, String>> _vehicles = <Map<String, String>>[];
   String? _selectedRouteId;
@@ -33,6 +34,10 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
   }
 
   Future<void> _loadRoutesAndVehicles() async {
+    setState(() {
+      _isLoadingOptions = true;
+      _loadError = null;
+    });
     try {
       final api = ref.read(apiServiceProvider);
       final results = await Future.wait(<Future<dynamic>>[
@@ -77,9 +82,12 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
           _isLoadingOptions = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _isLoadingOptions = false);
+        setState(() {
+          _isLoadingOptions = false;
+          _loadError = 'Could not load routes/vehicles. Please sign in again and retry.';
+        });
       }
     }
   }
@@ -144,6 +152,34 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
                       style: TextStyle(color: AppTheme.neutralGray, fontSize: 14),
                     ),
                     const SizedBox(height: 24),
+
+                    if (_loadError != null || _routes.isEmpty || _vehicles.isEmpty) ...<Widget>[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.shade300),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            const Icon(Icons.warning_amber_rounded, color: Colors.amber),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _loadError ?? 'No routes or vehicles found.',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _loadRoutesAndVehicles,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
 
                     // Route Dropdown
                     const Text('Assigned Route', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),

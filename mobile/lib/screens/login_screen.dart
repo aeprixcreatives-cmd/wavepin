@@ -43,6 +43,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final AuthState authState = ref.watch(authProvider);
 
+    if (authState.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.go(AppRoutes.home);
+      });
+    }
+
     return Scaffold(
       body: SafeArea(
         child: Center(

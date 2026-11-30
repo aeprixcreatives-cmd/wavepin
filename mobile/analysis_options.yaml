@@ -11,6 +11,8 @@ analyzer:
     todo: ignore
   exclude:
     - build/**
+    - android/**
+    - web/**
 
 linter:
   rules:

@@ -23,7 +23,7 @@ class AppRoutes {
 
 /// Global GoRouter instance configured with all application routes
 final GoRouter appRouter = GoRouter(
-  initialLocation: AppRoutes.home,
+  initialLocation: AppRoutes.login,
   routes: <RouteBase>[
     GoRoute(
       path: AppRoutes.home,

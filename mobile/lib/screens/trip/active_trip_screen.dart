@@ -34,6 +34,7 @@ class ActiveTripScreen extends ConsumerStatefulWidget {
 class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
   int _selectedTabIndex = 0;
   StreamSubscription<Position>? _gpsSubscription;
+  String _gpsStatus = 'GPS: Initializing...';
 
   @override
   void initState() {
@@ -41,7 +42,28 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _initTripTelemetry());
   }
 
-  void _initTripTelemetry() {
+  Future<void> _sendGpsUpdate(Trip activeTrip, Position pos) async {
+    if (mounted) {
+      setState(() {
+        _gpsStatus = 'GPS: ${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)}';
+      });
+    }
+    await ref.read(syncServiceProvider).queueRequest(
+      endpoint: '/gps/update',
+      method: 'POST',
+      payload: <String, dynamic>{
+        'vehicleId': activeTrip.vehicleId,
+        'tripId': activeTrip.id,
+        'latitude': pos.latitude,
+        'longitude': pos.longitude,
+        'speed': pos.speed,
+        'heading': pos.heading,
+        'timestamp': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+  }
+
+  Future<void> _initTripTelemetry() async {
     final Trip? activeTrip = ref.read(tripProvider).activeTrip;
     if (activeTrip == null) return;
 
@@ -52,21 +74,21 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
     socketService.subscribeToVehicle(activeTrip.vehicleId);
 
     final gpsService = ref.read(gpsServiceProvider);
-    gpsService.startTracking();
+    final bool hasAccess = await gpsService.startTracking();
+    if (!hasAccess) {
+      if (mounted) {
+        setState(() => _gpsStatus = 'GPS: Permission denied or disabled');
+      }
+      return;
+    }
+
+    final Position? initialPos = await gpsService.getCurrentPosition();
+    if (initialPos != null) {
+      await _sendGpsUpdate(activeTrip, initialPos);
+    }
+
     _gpsSubscription = gpsService.positionStream.listen((Position pos) {
-      ref.read(syncServiceProvider).queueRequest(
-        endpoint: '/gps/update',
-        method: 'POST',
-        payload: <String, dynamic>{
-          'vehicleId': activeTrip.vehicleId,
-          'tripId': activeTrip.id,
-          'latitude': pos.latitude,
-          'longitude': pos.longitude,
-          'speed': pos.speed,
-          'heading': pos.heading,
-          'timestamp': DateTime.now().toUtc().toIso8601String(),
-        },
-      );
+      _sendGpsUpdate(activeTrip, pos);
     });
   }
 
@@ -162,7 +184,7 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // CV Module Connection and Discrepancy Status Bar
+            // CV Module Connection and GPS Status Bar
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
@@ -172,8 +194,12 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
                   hasDiscrepancy: passengerState.hasDiscrepancy,
                 ),
                 Text(
-                  'Route ID: ${activeTrip.routeId}',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.neutralGray),
+                  _gpsStatus,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppTheme.neutralGray,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
