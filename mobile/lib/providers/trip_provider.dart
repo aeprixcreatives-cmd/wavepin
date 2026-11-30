@@ -72,11 +72,14 @@ class TripNotifier extends StateNotifier<TripState> {
       }
 
       // Try fetching active trip from backend
-      final response = await _apiService.get('/trips/active');
+      final response = await _apiService.get<dynamic>('/trips/active');
       if (response.statusCode == 200 && response.data != null) {
-        final tripData = response.data['trip'] ?? response.data;
-        if (tripData != null && tripData is Map<String, dynamic>) {
-          final Trip trip = Trip.fromJson(tripData);
+        final Map<String, dynamic> raw = response.data as Map<String, dynamic>;
+        final Map<String, dynamic> data =
+            raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic> : raw;
+        final dynamic tripsList = data['trips'];
+        if (tripsList is List && tripsList.isNotEmpty && tripsList.first is Map<String, dynamic>) {
+          final Trip trip = Trip.fromJson(tripsList.first as Map<String, dynamic>);
           await _localDbService.insertTrip(trip);
           state = state.copyWith(activeTrip: trip, isLoading: false);
           return;
@@ -94,8 +97,37 @@ class TripNotifier extends StateNotifier<TripState> {
     required String driverId,
     required String routeId,
     String? routeName,
+    int initialPassengerCount = 0,
   }) async {
     state = state.copyWith(isLoading: true, errorMessage: null);
+    final Map<String, dynamic> startPayload = <String, dynamic>{
+      'vehicleId': vehicleId,
+      'routeId': routeId,
+      'driverId': driverId,
+      'initialPassengerCount': initialPassengerCount,
+    };
+
+    try {
+      // Prefer immediate server trip creation so we use the authoritative trip ID
+      final response = await _apiService.post<dynamic>('/trips/start', data: startPayload);
+      if (response.statusCode == 201 && response.data != null) {
+        final Map<String, dynamic> raw = response.data as Map<String, dynamic>;
+        final Map<String, dynamic> data =
+            raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic> : raw;
+        final Map<String, dynamic> tripJson =
+            data['trip'] is Map<String, dynamic> ? data['trip'] as Map<String, dynamic> : data;
+        final Trip serverTrip = Trip.fromJson(tripJson).copyWith(
+          routeName: routeName ?? tripJson['route']?['name'] as String?,
+          isSynced: true,
+        );
+        await _localDbService.insertTrip(serverTrip);
+        state = state.copyWith(activeTrip: serverTrip, isLoading: false);
+        return true;
+      }
+    } catch (_) {
+      // Fallback to offline local trip + sync queue when disconnected
+    }
+
     final String tripId = const Uuid().v4();
     final Trip newTrip = Trip(
       id: tripId,
@@ -105,18 +137,19 @@ class TripNotifier extends StateNotifier<TripState> {
       routeName: routeName,
       startTime: DateTime.now(),
       status: TripStatus.active,
+      initialPassengerCount: initialPassengerCount,
+      currentPassengerCount: initialPassengerCount,
+      totalBoarded: initialPassengerCount,
       isSynced: false,
     );
 
-    // Save locally
     await _localDbService.insertTrip(newTrip);
     state = state.copyWith(activeTrip: newTrip, isLoading: false);
 
-    // Queue or post to backend
     await _syncService.queueRequest(
       endpoint: '/trips/start',
       method: 'POST',
-      payload: newTrip.toJson(),
+      payload: startPayload,
     );
 
     return true;
@@ -142,9 +175,9 @@ class TripNotifier extends StateNotifier<TripState> {
     );
 
     await _syncService.queueRequest(
-      endpoint: '/trips/end',
+      endpoint: '/trips/${current.id}/end',
       method: 'POST',
-      payload: completedTrip.toJson(),
+      payload: <String, dynamic>{},
     );
 
     return true;

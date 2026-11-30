@@ -16,7 +16,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   final TextEditingController _emailController = TextEditingController(text: 'driver@pasahero.ph');
-  final TextEditingController _passwordController = TextEditingController(text: 'password123');
+  final TextEditingController _passwordController = TextEditingController(text: 'PasaHero2024!');
   bool _obscurePassword = true;
 
   @override

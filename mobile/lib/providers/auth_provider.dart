@@ -56,20 +56,22 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final String? token = await _authService.getStoredToken();
     if (token != null && token.isNotEmpty) {
       final User? user = await _authService.getCurrentUser();
-      state = state.copyWith(
-        isLoading: false,
-        isAuthenticated: true,
-        user: user,
-        token: token,
-      );
-    } else {
-      state = state.copyWith(
-        isLoading: false,
-        isAuthenticated: false,
-        user: null,
-        token: null,
-      );
+      if (user != null) {
+        state = state.copyWith(
+          isLoading: false,
+          isAuthenticated: true,
+          user: user,
+          token: token,
+        );
+        return;
+      }
     }
+    state = state.copyWith(
+      isLoading: false,
+      isAuthenticated: false,
+      user: null,
+      token: null,
+    );
   }
 
   Future<bool> login(String email, String password) async {

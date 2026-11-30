@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 import '../models/sync_queue_item.dart';
 import '../utils/connectivity.dart';
@@ -73,20 +74,28 @@ class SyncService {
       for (final SyncQueueItem item in queue) {
         try {
           if (item.method == 'POST') {
-            await _apiService.post(item.endpoint, data: item.payload);
+            await _apiService.post<dynamic>(item.endpoint, data: item.payload);
           } else if (item.method == 'PUT') {
-            await _apiService.put(item.endpoint, data: item.payload);
+            await _apiService.put<dynamic>(item.endpoint, data: item.payload);
           } else if (item.method == 'PATCH') {
-            await _apiService.patch(item.endpoint, data: item.payload);
+            await _apiService.patch<dynamic>(item.endpoint, data: item.payload);
           } else if (item.method == 'DELETE') {
-            await _apiService.delete(item.endpoint, data: item.payload);
+            await _apiService.delete<dynamic>(item.endpoint, data: item.payload);
           }
 
           // Successfully uploaded, remove from local queue
           await _localDbService.removeSyncQueueItem(item.id);
           syncedCount++;
+        } on DioException catch (e) {
+          final int? status = e.response?.statusCode;
+          // Drop permanent 4xx errors (except 401/408/429) or items exceeding 5 retries
+          if ((status != null && status >= 400 && status < 500 && status != 401 && status != 408 && status != 429) ||
+              item.retryCount >= 5) {
+            await _localDbService.removeSyncQueueItem(item.id);
+          } else {
+            await _localDbService.incrementSyncRetry(item.id, e.message ?? e.toString());
+          }
         } catch (e) {
-          // Increment retry count and log error
           await _localDbService.incrementSyncRetry(item.id, e.toString());
         }
       }

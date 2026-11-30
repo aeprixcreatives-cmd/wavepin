@@ -7,6 +7,7 @@ enum TripStatus {
   static TripStatus fromString(String status) {
     switch (status.toUpperCase()) {
       case 'ACTIVE':
+      case 'IN_PROGRESS':
         return TripStatus.active;
       case 'COMPLETED':
         return TripStatus.completed;
@@ -61,12 +62,20 @@ class Trip {
   });
 
   factory Trip.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic>? routeObj =
+        json['route'] is Map<String, dynamic> ? json['route'] as Map<String, dynamic> : null;
+    final int boarded = (json['totalBoarded'] as num? ?? json['total_boarded'] as num? ?? 0).toInt();
+    final int alighted = (json['totalAlighted'] as num? ?? json['total_alighted'] as num? ?? 0).toInt();
+    final int computedOnboard = (boarded - alighted) < 0 ? 0 : (boarded - alighted);
+
     return Trip(
       id: json['id'] as String? ?? '',
       vehicleId: json['vehicleId'] as String? ?? json['vehicle_id'] as String? ?? '',
       driverId: json['driverId'] as String? ?? json['driver_id'] as String? ?? '',
       routeId: json['routeId'] as String? ?? json['route_id'] as String? ?? '',
-      routeName: json['routeName'] as String? ?? json['route_name'] as String?,
+      routeName: json['routeName'] as String? ??
+          json['route_name'] as String? ??
+          routeObj?['name'] as String?,
       startTime: json['startTime'] != null
           ? DateTime.parse(json['startTime'] as String)
           : json['start_time'] != null
@@ -84,29 +93,23 @@ class Trip {
           .toInt(),
       currentPassengerCount: (json['currentPassengerCount'] as num? ??
               json['current_passenger_count'] as num? ??
-              0)
+              computedOnboard)
           .toInt(),
-      totalBoarded: (json['totalBoarded'] as num? ??
-              json['total_boarded'] as num? ??
-              0)
-          .toInt(),
-      totalAlighted: (json['totalAlighted'] as num? ??
-              json['total_alighted'] as num? ??
-              0)
-          .toInt(),
+      totalBoarded: boarded,
+      totalAlighted: alighted,
       cvBoarded: (json['cvBoarded'] as num? ?? json['cv_boarded'] as num? ?? 0)
           .toInt(),
       cvAlighted:
           (json['cvAlighted'] as num? ?? json['cv_alighted'] as num? ?? 0)
               .toInt(),
-      estimatedRevenue: (json['estimatedRevenue'] as num? ??
-              json['estimated_revenue'] as num? ??
-              0.0)
-          .toDouble(),
-      actualRevenue: (json['actualRevenue'] as num? ??
-              json['actual_revenue'] as num? ??
-              0.0)
-          .toDouble(),
+      estimatedRevenue: double.tryParse(
+            '${json['estimatedRevenue'] ?? json['estimated_revenue'] ?? json['revenueEstimated'] ?? 0}',
+          ) ??
+          0.0,
+      actualRevenue: double.tryParse(
+            '${json['actualRevenue'] ?? json['actual_revenue'] ?? json['revenueCollected'] ?? 0}',
+          ) ??
+          0.0,
       isSynced: json['isSynced'] as bool? ??
           (json['is_synced'] == 1 || json['is_synced'] == true),
     );

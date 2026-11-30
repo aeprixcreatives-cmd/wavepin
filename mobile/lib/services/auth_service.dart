@@ -17,7 +17,7 @@ class AuthService {
     required String password,
   }) async {
     try {
-      final Response<dynamic> response = await _apiService.post(
+      final Response<dynamic> response = await _apiService.post<dynamic>(
         '/auth/login',
         data: <String, dynamic>{
           'email': email,
@@ -25,8 +25,10 @@ class AuthService {
         },
       );
 
-      final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-      final String token = data['token'] as String? ?? data['accessToken'] as String? ?? '';
+      final Map<String, dynamic> raw = response.data as Map<String, dynamic>;
+      final Map<String, dynamic> data =
+          raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic> : raw;
+      final String token = data['accessToken'] as String? ?? data['token'] as String? ?? '';
       final String refreshToken = data['refreshToken'] as String? ?? '';
       final User user = User.fromJson(data['user'] as Map<String, dynamic>);
 
@@ -56,7 +58,9 @@ class AuthService {
     try {
       final Response<dynamic> response = await _apiService.get('/auth/me');
       if (response.statusCode == 200 && response.data != null) {
-        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
+        final Map<String, dynamic> raw = response.data as Map<String, dynamic>;
+        final Map<String, dynamic> data =
+            raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic> : raw;
         final User user = User.fromJson(data['user'] as Map<String, dynamic>? ?? data);
         final SharedPreferences prefs = await SharedPreferences.getInstance();
         await prefs.setString(AppConstants.keyUserData, jsonEncode(user.toJson()));
@@ -90,7 +94,7 @@ class AuthService {
   /// Logout and clear saved session
   Future<void> logout() async {
     try {
-      await _apiService.post('/auth/logout');
+      await _apiService.post<dynamic>('/auth/logout');
     } catch (_) {
       // Ignore network failures on logout
     } finally {

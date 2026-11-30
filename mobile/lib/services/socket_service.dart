@@ -100,6 +100,23 @@ class SocketService {
     });
   }
 
+  /// Subscribe to trip and vehicle rooms on backend
+  void subscribeToTrip(String tripId) {
+    _socket?.emit('subscribe:trip', tripId);
+  }
+
+  void unsubscribeFromTrip(String tripId) {
+    _socket?.emit('unsubscribe:trip', tripId);
+  }
+
+  void subscribeToVehicle(String vehicleId) {
+    _socket?.emit('subscribe:vehicle', vehicleId);
+  }
+
+  void unsubscribeFromVehicle(String vehicleId) {
+    _socket?.emit('unsubscribe:vehicle', vehicleId);
+  }
+
   /// Disconnect socket
   void disconnect() {
     _socket?.disconnect();

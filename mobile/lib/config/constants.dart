@@ -7,20 +7,20 @@ class AppConstants {
   static const String appVersion = '1.0.0';
 
   // API & Network Endpoints
-  // Replace with local IP (e.g., http://10.0.2.2:5000 for Android emulator or LAN IP for physical device)
+  // Replace with local IP (e.g., http://10.0.2.2:4000 for Android emulator or LAN IP for physical device)
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:5000/api/v1',
+    defaultValue: 'http://10.0.2.2:4000/api/v1',
   );
 
   static const String wsUrl = String.fromEnvironment(
     'WS_URL',
-    defaultValue: 'http://10.0.2.2:5000',
+    defaultValue: 'http://10.0.2.2:4000',
   );
 
   static const String cvModuleUrl = String.fromEnvironment(
     'CV_MODULE_URL',
-    defaultValue: 'http://10.0.2.2:8000',
+    defaultValue: 'http://10.0.2.2:8080',
   );
 
   // Timeouts (milliseconds)

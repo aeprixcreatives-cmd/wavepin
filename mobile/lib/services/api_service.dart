@@ -40,9 +40,10 @@ class ApiService {
           return handler.next(response);
         },
         onError: (DioException error, ErrorInterceptorHandler handler) async {
+          final String path = error.requestOptions.path;
+          final bool isAuthPath = path.contains('/auth/login') || path.contains('/auth/refresh');
           // Handle 401 Unauthorized token refresh
-          if (error.response?.statusCode == 401) {
-            // TODO: Implement automatic token refresh logic with /auth/refresh
+          if (error.response?.statusCode == 401 && !isAuthPath) {
             final bool refreshed = await _refreshToken();
             if (refreshed) {
               // Retry original request
@@ -68,18 +69,31 @@ class ApiService {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final String? refreshToken = prefs.getString(AppConstants.keyRefreshToken);
-      if (refreshToken == null) return false;
+      if (refreshToken == null || refreshToken.isEmpty) return false;
 
-      final Response<dynamic> response = await dio.post(
+      final Dio refreshDio = Dio(
+        BaseOptions(
+          baseUrl: AppConstants.apiBaseUrl,
+          connectTimeout: const Duration(milliseconds: AppConstants.connectTimeoutMs),
+          receiveTimeout: const Duration(milliseconds: AppConstants.receiveTimeoutMs),
+        ),
+      );
+      final Response<dynamic> response = await refreshDio.post(
         '/auth/refresh',
         data: <String, dynamic>{'refreshToken': refreshToken},
       );
 
       if (response.statusCode == 200 && response.data != null) {
-        final Map<String, dynamic> data = response.data as Map<String, dynamic>;
-        final String? newAccessToken = data['token'] as String? ?? data['accessToken'] as String?;
-        if (newAccessToken != null) {
+        final Map<String, dynamic> raw = response.data as Map<String, dynamic>;
+        final Map<String, dynamic> data =
+            raw['data'] is Map<String, dynamic> ? raw['data'] as Map<String, dynamic> : raw;
+        final String? newAccessToken = data['accessToken'] as String? ?? data['token'] as String?;
+        final String? newRefreshToken = data['refreshToken'] as String?;
+        if (newAccessToken != null && newAccessToken.isNotEmpty) {
           await prefs.setString(AppConstants.keyAuthToken, newAccessToken);
+          if (newRefreshToken != null && newRefreshToken.isNotEmpty) {
+            await prefs.setString(AppConstants.keyRefreshToken, newRefreshToken);
+          }
           return true;
         }
       }

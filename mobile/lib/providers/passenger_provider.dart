@@ -99,7 +99,13 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     await _syncService.queueRequest(
       endpoint: '/events/board',
       method: 'POST',
-      payload: event.toJson(),
+      payload: <String, dynamic>{
+        'tripId': tripId,
+        'direction': 'BOARDING',
+        'count': 1,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
     );
 
     state = state.copyWith(
@@ -137,7 +143,13 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     await _syncService.queueRequest(
       endpoint: '/events/alight',
       method: 'POST',
-      payload: event.toJson(),
+      payload: <String, dynamic>{
+        'tripId': tripId,
+        'direction': 'ALIGHTING',
+        'count': 1,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
     );
 
     state = state.copyWith(
@@ -151,12 +163,16 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
 
   /// Mark fare payment collected for a passenger
   Future<void> markFarePaid({
+    required String tripId,
     required String eventId,
     required double fare,
+    String fareType = 'REGULAR',
   }) async {
+    PassengerEvent? updatedEvent;
     final List<PassengerEvent> updatedList = state.events.map((PassengerEvent e) {
       if (e.id == eventId) {
-        return e.copyWith(isPaid: true, fareAmount: fare);
+        updatedEvent = e.copyWith(isPaid: true, fareAmount: fare);
+        return updatedEvent!;
       }
       return e;
     }).toList();
@@ -168,14 +184,18 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
       actualRevenue: newActual,
     );
 
+    if (updatedEvent != null) {
+      await _localDbService.insertPassengerEvent(updatedEvent!);
+    }
+
     await _syncService.queueRequest(
-      endpoint: '/events/fare-payment',
+      endpoint: '/events/fare',
       method: 'POST',
       payload: <String, dynamic>{
-        'eventId': eventId,
+        'tripId': tripId,
+        'fareType': fareType,
         'fareAmount': fare,
-        'isPaid': true,
-        'timestamp': DateTime.now().toIso8601String(),
+        'passengerCount': 1,
       },
     );
   }

@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import '../../config/routes.dart';
 import '../../config/theme.dart';
 import '../../models/passenger_event.dart';
 import '../../models/trip.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/gps_provider.dart';
 import '../../providers/passenger_provider.dart';
 import '../../providers/trip_provider.dart';
 import '../../providers/socket_provider.dart';
@@ -29,6 +33,48 @@ class ActiveTripScreen extends ConsumerStatefulWidget {
 
 class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
   int _selectedTabIndex = 0;
+  StreamSubscription<Position>? _gpsSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initTripTelemetry());
+  }
+
+  void _initTripTelemetry() {
+    final Trip? activeTrip = ref.read(tripProvider).activeTrip;
+    if (activeTrip == null) return;
+
+    final String? token = ref.read(authProvider).token;
+    final socketService = ref.read(socketServiceProvider);
+    socketService.connect(authToken: token);
+    socketService.subscribeToTrip(activeTrip.id);
+    socketService.subscribeToVehicle(activeTrip.vehicleId);
+
+    final gpsService = ref.read(gpsServiceProvider);
+    gpsService.startTracking();
+    _gpsSubscription = gpsService.positionStream.listen((Position pos) {
+      ref.read(syncServiceProvider).queueRequest(
+        endpoint: '/gps/update',
+        method: 'POST',
+        payload: <String, dynamic>{
+          'vehicleId': activeTrip.vehicleId,
+          'tripId': activeTrip.id,
+          'latitude': pos.latitude,
+          'longitude': pos.longitude,
+          'speed': pos.speed,
+          'heading': pos.heading,
+          'timestamp': DateTime.now().toUtc().toIso8601String(),
+        },
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _gpsSubscription?.cancel();
+    super.dispose();
+  }
 
   Future<void> _confirmEndTrip(Trip activeTrip) async {
     final bool? shouldEnd = await showDialog<bool>(
@@ -259,6 +305,7 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
                   }
                   if (unpaid != null && unpaid.id.isNotEmpty) {
                     ref.read(passengerProvider.notifier).markFarePaid(
+                          tripId: activeTrip.id,
                           eventId: unpaid.id,
                           fare: fare,
                         );
@@ -271,6 +318,7 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
                 onToggleFare: (PassengerEvent event) {
                   if (!event.isPaid) {
                     ref.read(passengerProvider.notifier).markFarePaid(
+                          tripId: activeTrip.id,
                           eventId: event.id,
                           fare: event.fareAmount > 0 ? event.fareAmount : 15.0,
                         );
