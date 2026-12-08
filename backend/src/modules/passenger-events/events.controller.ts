@@ -6,7 +6,7 @@ export class PassengerEventsController {
     try {
       const event = await passengerEventsService.recordManualCount(
         { ...req.body, direction: 'BOARDING' },
-        req.user?.id,
+        req.user,
       );
       res.status(201).json({
         status: 'success',
@@ -22,7 +22,7 @@ export class PassengerEventsController {
     try {
       const event = await passengerEventsService.recordManualCount(
         { ...req.body, direction: 'ALIGHTING' },
-        req.user?.id,
+        req.user,
       );
       res.status(201).json({
         status: 'success',
@@ -36,10 +36,7 @@ export class PassengerEventsController {
 
   async recordFarePayment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const event = await passengerEventsService.recordFarePayment(
-        req.body,
-        req.user?.id,
-      );
+      const event = await passengerEventsService.recordFarePayment(req.body, req.user);
       res.status(201).json({
         status: 'success',
         message: 'Fare payment recorded',
@@ -55,6 +52,7 @@ export class PassengerEventsController {
       const result = await passengerEventsService.getTripEvents(
         req.params.tripId,
         req.query,
+        req.user,
       );
       res.status(200).json({
         status: 'success',
@@ -67,7 +65,7 @@ export class PassengerEventsController {
 
   async getTripSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const summary = await passengerEventsService.getTripSummary(req.params.tripId);
+      const summary = await passengerEventsService.getTripSummary(req.params.tripId, req.user);
       res.status(200).json({
         status: 'success',
         data: { summary },

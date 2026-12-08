@@ -21,8 +21,8 @@ class APIClient:
         device_id: str = "cv-edge-001",
         vehicle_id: str = "veh-001",
         device_key: str = "",
-        events_endpoint: str = "/events/cv",
-        heartbeat_endpoint: str = "/devices/heartbeat",
+        events_endpoint: str = "/cv/detect",
+        heartbeat_endpoint: str = "/cv/heartbeat",
         snapshot_endpoint: str = "/events/snapshot",
         timeout_seconds: float = 5.0,
         max_retries: int = 3,
@@ -57,6 +57,7 @@ class APIClient:
             "Content-Type": "application/json",
             "X-Device-Id": self.device_id,
             "X-Device-Key": self.device_key,
+            "X-Api-Key": self.device_key,
         }
 
         self.client = httpx.Client(

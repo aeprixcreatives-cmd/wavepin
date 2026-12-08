@@ -8,7 +8,7 @@ export const registerSchema = z.object({
     firstName: z.string().min(1, 'First name is required'),
     lastName: z.string().min(1, 'Last name is required'),
     phone: z.string().optional(),
-    role: z.enum([Role.OPERATOR, Role.DRIVER, Role.CONDUCTOR]).default(Role.OPERATOR),
+    role: z.enum([Role.ADMIN, Role.OPERATOR, Role.DRIVER, Role.CONDUCTOR]).default(Role.DRIVER),
   }),
 });
 
@@ -25,6 +25,15 @@ export const refreshTokenSchema = z.object({
   }),
 });
 
+export const logoutSchema = z.object({
+  body: z
+    .object({
+      refreshToken: z.string().optional(),
+    })
+    .optional(),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>['body'];
 export type LoginInput = z.infer<typeof loginSchema>['body'];
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>['body'];
+export type LogoutInput = z.infer<typeof logoutSchema>['body'];

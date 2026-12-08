@@ -33,12 +33,15 @@ class PassengerEvent:
     snapshot_bytes: Optional[bytes] = None
 
     def to_dict(self, vehicle_id: str = "", device_id: str = "") -> dict:
-        """Serialize event to API payload dictionary."""
+        """Serialize event to backend-compatible API payload dictionary."""
+        direction = "BOARDING" if self.event_type == PassengerEventType.BOARDING else "ALIGHTING"
         return {
             "vehicleId": vehicle_id,
             "deviceId": device_id,
+            "direction": direction,
             "eventType": self.event_type.value,
-            "trackId": self.track_id,
+            "count": 1,
+            "trackId": str(self.track_id),
             "timestamp": self.timestamp,
             "confidence": round(self.confidence, 4),
             "coordinates": {
@@ -46,6 +49,15 @@ class PassengerEvent:
                 "y": round(self.centroid[1], 2),
             },
         }
+
+
+_DIRECTION_VECTORS: Dict[str, Tuple[float, float]] = {
+    "down": (0.0, 1.0),
+    "up": (0.0, -1.0),
+    "right": (1.0, 0.0),
+    "left": (-1.0, 0.0),
+}
+MAX_COUNTED_TRACKS = 2000
 
 
 class DoorCounter:
@@ -69,14 +81,18 @@ class DoorCounter:
         self.boarded_count: int = 0
         self.alighted_count: int = 0
         self._counted_tracks: Set[int] = set()
+        self._counted_track_order: List[int] = []
         self._last_known_side: Dict[int, int] = {}  # track_id -> side (+1 or -1)
+        self._last_known_point: Dict[int, Point] = {}
 
     def reset_counts(self) -> None:
         """Reset total passenger counters."""
         self.boarded_count = 0
         self.alighted_count = 0
         self._counted_tracks.clear()
+        self._counted_track_order.clear()
         self._last_known_side.clear()
+        self._last_known_point.clear()
         logger.info("counter_reset_completed")
 
     def process_tracks(
@@ -101,11 +117,15 @@ class DoorCounter:
         for t_id in stale_ids:
             # Retain in _counted_tracks to prevent recount if track reappears briefly
             self._last_known_side.pop(t_id, None)
+            self._last_known_point.pop(t_id, None)
 
         for obj in tracked_objects:
             track_id = obj.track_id
             cx, cy = obj.centroid
             current_point = Point(cx, cy)
+
+            if not self.roi_line.is_near_segment(current_point):
+                continue
 
             current_side = self.roi_line.determine_side(current_point)
 
@@ -114,11 +134,18 @@ class DoorCounter:
                 continue
 
             previous_side = self._last_known_side.get(track_id)
+            previous_point = self._last_known_point.get(track_id)
 
             if previous_side is not None and previous_side != current_side:
                 # Track crossed the line! Check if already counted
                 if track_id not in self._counted_tracks:
-                    event_type = self._classify_crossing(previous_side, current_side, obj)
+                    event_type = self._classify_crossing(
+                        previous_side,
+                        current_side,
+                        obj,
+                        previous_point=previous_point,
+                        current_point=current_point,
+                    )
                     if event_type:
                         event = PassengerEvent(
                             event_type=event_type,
@@ -134,6 +161,10 @@ class DoorCounter:
                             self.alighted_count += 1
 
                         self._counted_tracks.add(track_id)
+                        self._counted_track_order.append(track_id)
+                        while len(self._counted_track_order) > MAX_COUNTED_TRACKS:
+                            oldest = self._counted_track_order.pop(0)
+                            self._counted_tracks.discard(oldest)
                         new_events.append(event)
 
                         logger.info(
@@ -150,8 +181,9 @@ class DoorCounter:
                             except Exception as cb_err:
                                 logger.exception("on_event_callback_error", error=str(cb_err))
 
-            # Update recorded side
+            # Update recorded side and point
             self._last_known_side[track_id] = current_side
+            self._last_known_point[track_id] = current_point
 
         return new_events
 
@@ -160,14 +192,32 @@ class DoorCounter:
         from_side: int,
         to_side: int,
         obj: TrackedObject,
+        previous_point: Optional[Point] = None,
+        current_point: Optional[Point] = None,
     ) -> Optional[PassengerEventType]:
-        """Classify direction of crossing based on line orientation and movement vector."""
-        # By convention:
-        # If moving from positive side (+1) to negative side (-1) -> BOARDING
-        # If moving from negative side (-1) to positive side (+1) -> ALIGHTING
-        # (This matches standard camera mounting where outer street is side +1 and bus interior is -1)
+        """Classify direction of crossing using configured direction_in / direction_out vectors."""
+        if previous_point is not None and current_point is not None:
+            dx = current_point.x - previous_point.x
+            dy = current_point.y - previous_point.y
+        elif obj.previous_centroid is not None:
+            px, py = obj.previous_centroid
+            cx, cy = obj.centroid
+            dx, dy = cx - px, cy - py
+        else:
+            dx, dy = 0.0, 0.0
+
+        vec_in = _DIRECTION_VECTORS.get(self.roi_line.direction_in.lower())
+        vec_out = _DIRECTION_VECTORS.get(self.roi_line.direction_out.lower())
+        if vec_in and vec_out and (dx != 0.0 or dy != 0.0):
+            dot_in = dx * vec_in[0] + dy * vec_in[1]
+            dot_out = dx * vec_out[0] + dy * vec_out[1]
+            if dot_in > dot_out and dot_in > 0:
+                return PassengerEventType.BOARDING
+            if dot_out > dot_in and dot_out > 0:
+                return PassengerEventType.ALIGHTING
+
         if from_side > 0 and to_side < 0:
             return PassengerEventType.BOARDING
-        elif from_side < 0 and to_side > 0:
+        if from_side < 0 and to_side > 0:
             return PassengerEventType.ALIGHTING
         return None

@@ -62,6 +62,7 @@ class PassengerState {
 class PassengerNotifier extends StateNotifier<PassengerState> {
   final LocalDbService _localDbService;
   final SyncService _syncService;
+  String? _activeTripId;
 
   PassengerNotifier({
     required LocalDbService localDbService,
@@ -70,6 +71,22 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
         _syncService = syncService,
         super(const PassengerState());
 
+  Future<void> _persistTripTallies(String tripId) async {
+    final Trip? existing = await _localDbService.getTripById(tripId);
+    if (existing == null) return;
+    await _localDbService.updateTrip(
+      existing.copyWith(
+        currentPassengerCount: state.onboardCount,
+        totalBoarded: state.totalBoarded,
+        totalAlighted: state.totalAlighted,
+        cvBoarded: state.cvBoarded,
+        cvAlighted: state.cvAlighted,
+        estimatedRevenue: state.estimatedRevenue,
+        actualRevenue: state.actualRevenue,
+      ),
+    );
+  }
+
   /// Driver/Conductor taps '+1 Board'
   Future<void> boardPassenger({
     required String tripId,
@@ -77,6 +94,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     double? latitude,
     double? longitude,
   }) async {
+    _activeTripId = tripId;
     final double fare = fareAmount ?? AppConstants.defaultBaseFare;
     final int newBoarded = state.totalBoarded + 1;
     final int newOnboard = state.onboardCount + 1;
@@ -103,6 +121,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
         'tripId': tripId,
         'direction': 'BOARDING',
         'count': 1,
+        '_localEventId': event.id,
         if (latitude != null) 'latitude': latitude,
         if (longitude != null) 'longitude': longitude,
       },
@@ -115,6 +134,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
       events: <PassengerEvent>[event, ...state.events],
     );
 
+    await _persistTripTallies(tripId);
     _checkDiscrepancy();
   }
 
@@ -125,6 +145,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     double? longitude,
   }) async {
     if (state.onboardCount <= 0) return;
+    _activeTripId = tripId;
 
     final int newAlighted = state.totalAlighted + 1;
     final int newOnboard = state.onboardCount - 1;
@@ -147,6 +168,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
         'tripId': tripId,
         'direction': 'ALIGHTING',
         'count': 1,
+        '_localEventId': event.id,
         if (latitude != null) 'latitude': latitude,
         if (longitude != null) 'longitude': longitude,
       },
@@ -158,6 +180,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
       events: <PassengerEvent>[event, ...state.events],
     );
 
+    await _persistTripTallies(tripId);
     _checkDiscrepancy();
   }
 
@@ -168,6 +191,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     required double fare,
     String fareType = 'REGULAR',
   }) async {
+    _activeTripId = tripId;
     PassengerEvent? updatedEvent;
     final List<PassengerEvent> updatedList = state.events.map((PassengerEvent e) {
       if (e.id == eventId) {
@@ -188,6 +212,7 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
       await _localDbService.insertPassengerEvent(updatedEvent!);
     }
 
+    await _persistTripTallies(tripId);
     await _syncService.queueRequest(
       endpoint: '/events/fare',
       method: 'POST',
@@ -196,17 +221,49 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
         'fareType': fareType,
         'fareAmount': fare,
         'passengerCount': 1,
+        '_localEventId': eventId,
       },
     );
   }
 
   /// Update count verified by Computer Vision camera
-  void updateCvCount({required int cvBoarded, required int cvAlighted}) {
+  Future<void> updateCvCount({required int cvBoarded, required int cvAlighted}) async {
     state = state.copyWith(
       cvBoarded: cvBoarded,
       cvAlighted: cvAlighted,
     );
+    if (_activeTripId != null) {
+      await _persistTripTallies(_activeTripId!);
+    }
     _checkDiscrepancy();
+  }
+
+  /// Apply live passenger update streamed over Socket.IO
+  Future<void> applySocketPassengerUpdate(Map<String, dynamic> data) async {
+    final String source = (data['source'] as String? ?? '').toUpperCase();
+    if (source != 'COMPUTER_VISION') return;
+
+    final String direction = (data['direction'] as String? ?? '').toUpperCase();
+    final int delta = (data['delta'] as num?)?.toInt() ?? 1;
+    final int step = delta.abs() > 0 ? delta.abs() : 1;
+
+    int nextCvBoarded = state.cvBoarded;
+    int nextCvAlighted = state.cvAlighted;
+    if (direction == 'ALIGHTING' || direction == 'ALIGHT' || delta < 0) {
+      nextCvAlighted += step;
+    } else {
+      nextCvBoarded += step;
+    }
+
+    await updateCvCount(cvBoarded: nextCvBoarded, cvAlighted: nextCvAlighted);
+  }
+
+  void applyDiscrepancyAlert(Map<String, dynamic> data) {
+    final String? msg = data['message'] as String? ?? data['description'] as String?;
+    state = state.copyWith(
+      hasDiscrepancy: true,
+      discrepancyMessage: msg ?? 'Discrepancy alert flagged between conductor and CV count.',
+    );
   }
 
   void _checkDiscrepancy() {
@@ -227,12 +284,15 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
     }
   }
 
-  /// Reset state when a new trip begins
-  void resetForTrip(Trip? trip) {
+  /// Reset state and reload persisted local events for a trip
+  Future<void> resetForTrip(Trip? trip) async {
     if (trip == null) {
+      _activeTripId = null;
       state = const PassengerState();
       return;
     }
+    _activeTripId = trip.id;
+    final List<PassengerEvent> savedEvents = await _localDbService.getEventsForTrip(trip.id);
     state = PassengerState(
       onboardCount: trip.currentPassengerCount,
       totalBoarded: trip.totalBoarded,
@@ -241,7 +301,9 @@ class PassengerNotifier extends StateNotifier<PassengerState> {
       cvAlighted: trip.cvAlighted,
       estimatedRevenue: trip.estimatedRevenue,
       actualRevenue: trip.actualRevenue,
+      events: savedEvents.reversed.toList(),
     );
+    _checkDiscrepancy();
   }
 }
 

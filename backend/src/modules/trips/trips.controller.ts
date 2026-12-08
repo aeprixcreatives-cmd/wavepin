@@ -4,7 +4,7 @@ import { tripsService } from './trips.service';
 export class TripsController {
   async startTrip(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const trip = await tripsService.startTrip(req.body);
+      const trip = await tripsService.startTrip(req.body, req.user);
       res.status(201).json({
         status: 'success',
         message: 'Trip started successfully',
@@ -17,7 +17,7 @@ export class TripsController {
 
   async endTrip(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const trip = await tripsService.endTrip(req.params.id);
+      const trip = await tripsService.endTrip(req.params.id, req.body, req.user);
       res.status(200).json({
         status: 'success',
         message: 'Trip ended successfully',
@@ -30,7 +30,7 @@ export class TripsController {
 
   async getTripById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const trip = await tripsService.getTripById(req.params.id);
+      const trip = await tripsService.getTripById(req.params.id, req.user);
       res.status(200).json({
         status: 'success',
         data: { trip },
@@ -40,9 +40,9 @@ export class TripsController {
     }
   }
 
-  async getActiveTrips(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  async getActiveTrips(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const trips = await tripsService.getActiveTrips();
+      const trips = await tripsService.getActiveTrips(req.user);
       res.status(200).json({
         status: 'success',
         data: { trips },
@@ -54,7 +54,7 @@ export class TripsController {
 
   async listTripHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const result = await tripsService.listTripHistory(req.query as any);
+      const result = await tripsService.listTripHistory(req.query as any, req.user);
       res.status(200).json({
         status: 'success',
         ...result,

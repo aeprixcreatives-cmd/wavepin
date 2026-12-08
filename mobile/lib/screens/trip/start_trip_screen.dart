@@ -185,7 +185,7 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
                     const Text('Assigned Route', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
-                      initialValue: _selectedRouteId,
+                      value: _selectedRouteId,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.alt_route_rounded),
                       ),
@@ -211,7 +211,7 @@ class _StartTripScreenState extends ConsumerState<StartTripScreen> {
                     const Text('Assigned Vehicle', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
-                      initialValue: _selectedVehicleId,
+                      value: _selectedVehicleId,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.directions_bus),
                       ),

@@ -1,9 +1,9 @@
-/// Application-wide constants for PasaHero mobile app
+/// Application-wide constants for Wavepin mobile app
 class AppConstants {
   AppConstants._();
 
   // App Metadata
-  static const String appName = 'PasaHero';
+  static const String appName = 'Wavepin';
   static const String appVersion = '1.0.0';
 
   // API & Network Endpoints

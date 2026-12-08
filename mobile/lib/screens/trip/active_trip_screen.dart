@@ -34,7 +34,14 @@ class ActiveTripScreen extends ConsumerStatefulWidget {
 class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
   int _selectedTabIndex = 0;
   StreamSubscription<Position>? _gpsSubscription;
+  StreamSubscription<Map<String, dynamic>>? _passengerSub;
+  StreamSubscription<Map<String, dynamic>>? _discrepancySub;
+  StreamSubscription<Map<String, dynamic>>? _heartbeatSub;
   String _gpsStatus = 'GPS: Initializing...';
+  bool _cvConnected = false;
+  int _vehicleCapacity = 20;
+  String? _subscribedTripId;
+  String? _subscribedVehicleId;
 
   @override
   void initState() {
@@ -67,11 +74,43 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
     final Trip? activeTrip = ref.read(tripProvider).activeTrip;
     if (activeTrip == null) return;
 
+    await ref.read(passengerProvider.notifier).resetForTrip(activeTrip);
+
+    final localDb = ref.read(localDbServiceProvider);
+    final cachedVehicle = await localDb.getVehicle(activeTrip.vehicleId);
+    if (cachedVehicle != null && mounted) {
+      setState(() => _vehicleCapacity = cachedVehicle.capacity);
+    }
+
     final String? token = ref.read(authProvider).token;
     final socketService = ref.read(socketServiceProvider);
+    _subscribedTripId = activeTrip.id;
+    _subscribedVehicleId = activeTrip.vehicleId;
     socketService.connect(authToken: token);
     socketService.subscribeToTrip(activeTrip.id);
     socketService.subscribeToVehicle(activeTrip.vehicleId);
+
+    _passengerSub = socketService.passengerUpdates.listen((Map<String, dynamic> data) {
+      if (data['tripId'] == activeTrip.id || data['vehicleId'] == activeTrip.vehicleId) {
+        if ((data['source'] as String? ?? '').toUpperCase() == 'COMPUTER_VISION' && mounted) {
+          setState(() => _cvConnected = true);
+        }
+        ref.read(passengerProvider.notifier).applySocketPassengerUpdate(data);
+      }
+    });
+
+    _discrepancySub = socketService.discrepancyAlerts.listen((Map<String, dynamic> data) {
+      if (data['tripId'] == activeTrip.id || data['vehicleId'] == activeTrip.vehicleId) {
+        ref.read(passengerProvider.notifier).applyDiscrepancyAlert(data);
+      }
+    });
+
+    _heartbeatSub = socketService.cvHeartbeats.listen((Map<String, dynamic> data) {
+      if (data['vehicleId'] == activeTrip.vehicleId && mounted) {
+        final String status = (data['status'] as String? ?? 'ONLINE').toUpperCase();
+        setState(() => _cvConnected = status != 'OFFLINE');
+      }
+    });
 
     final gpsService = ref.read(gpsServiceProvider);
     final bool hasAccess = await gpsService.startTracking();
@@ -95,6 +134,15 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
   @override
   void dispose() {
     _gpsSubscription?.cancel();
+    _passengerSub?.cancel();
+    _discrepancySub?.cancel();
+    _heartbeatSub?.cancel();
+    if (_subscribedTripId != null) {
+      ref.read(socketServiceProvider).unsubscribeFromTrip(_subscribedTripId!);
+    }
+    if (_subscribedVehicleId != null) {
+      ref.read(socketServiceProvider).unsubscribeFromVehicle(_subscribedVehicleId!);
+    }
     super.dispose();
   }
 
@@ -189,7 +237,7 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 CvStatusBadge(
-                  isConnected: true,
+                  isConnected: _cvConnected,
                   cvCount: passengerState.cvBoarded - passengerState.cvAlighted,
                   hasDiscrepancy: passengerState.hasDiscrepancy,
                 ),
@@ -238,7 +286,7 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
             // Big Central Onboard Display
             OnboardDisplay(
               currentCount: passengerState.onboardCount,
-              capacity: 20,
+              capacity: _vehicleCapacity,
               hasDiscrepancy: passengerState.hasDiscrepancy,
             ),
             const SizedBox(height: 16),
@@ -335,6 +383,10 @@ class _ActiveTripScreenState extends ConsumerState<ActiveTripScreen> {
                           eventId: unpaid.id,
                           fare: fare,
                         );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('No unpaid boarded passengers to mark paid.')),
+                    );
                   }
                 },
               ),

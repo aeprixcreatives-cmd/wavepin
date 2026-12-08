@@ -16,21 +16,19 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AuthState authState = ref.watch(authProvider);
-    final TripState tripState = ref.watch(tripProvider);
     final user = authState.user;
 
-    if (!authState.isLoading && !authState.isAuthenticated) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) context.go(AppRoutes.login);
-      });
+    if (!authState.isAuthenticated) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
     }
 
+    final TripState tripState = ref.watch(tripProvider);
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PasaHero Dashboard'),
+        title: const Text('Wavepin Dashboard'),
         actions: const <Widget>[
           Padding(
             padding: EdgeInsets.only(right: 12.0),

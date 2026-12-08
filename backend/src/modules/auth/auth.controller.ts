@@ -42,9 +42,9 @@ export class AuthController {
     }
   }
 
-  async logout(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  async logout(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      // Invalidate token or clear session if redis-backed session exists
+      await authService.logout(req.user, req.body?.refreshToken);
       res.status(200).json({
         status: 'success',
         message: 'Logged out successfully',

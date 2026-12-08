@@ -53,9 +53,22 @@ class ROILine:
              0 if directly on the line or within hysteresis deadband.
         """
         dist = self.get_signed_distance(pt)
-        if abs(dist) < 5.0:
+        deadband = max(0.0, float(self.hysteresis_distance_px))
+        if abs(dist) < deadband:
             return 0
         return 1 if dist > 0 else -1
+
+    def is_near_segment(self, pt: Point, margin_px: float = 20.0) -> bool:
+        """Check whether the point's projection falls along the finite segment p1 -> p2."""
+        dx = self.p2.x - self.p1.x
+        dy = self.p2.y - self.p1.y
+        line_len_sq = dx * dx + dy * dy
+        if line_len_sq == 0:
+            return False
+
+        t = ((pt.x - self.p1.x) * dx + (pt.y - self.p1.y) * dy) / line_len_sq
+        margin_ratio = max(0.0, float(margin_px)) / (line_len_sq ** 0.5)
+        return -margin_ratio <= t <= 1.0 + margin_ratio
 
     def denormalize(self, frame_width: int, frame_height: int) -> "ROILine":
         """Convert normalized (0.0 to 1.0) coordinates to absolute pixel coordinates."""

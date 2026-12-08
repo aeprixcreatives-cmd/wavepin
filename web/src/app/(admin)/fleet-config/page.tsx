@@ -1,85 +1,67 @@
-import type { Metadata } from "next";
-import { Bus, Plus, Settings } from "lucide-react";
+"use client";
+
+import React from "react";
+import { Bus, Camera } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useWavepinStore } from "@/stores/demoStore";
 
-export const metadata: Metadata = {
-  title: "Vehicle Fleet Admin",
-  description: "Configure fleet hardware, CV cameras, and GPS trackers",
-};
+export default function FleetConfigPage() {
+  const vehicles = useWavepinStore((s) => s.vehicles);
+  const routes = useWavepinStore((s) => s.routes);
+  const toggleVehicleActive = useWavepinStore((s) => s.toggleVehicleActive);
 
-export default function AdminVehiclesPage() {
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Fleet Configuration</h1>
-          <p className="text-sm text-muted-foreground">
-            Hardware provisioning, camera endpoints, and GPS sensor calibration
-          </p>
-        </div>
-        <Button size="sm">
-          <Plus className="w-4 h-4 mr-2" /> Register New Bus
-        </Button>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Fleet & Edge CV Sensors</h1>
+        <p className="text-sm text-muted-foreground">
+          Configure registered units, seating capacities, and paired YOLOv8 doorway cameras
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <div className="p-5 border rounded-xl bg-card shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Bus className="w-5 h-5 text-primary" />
-              <span className="font-semibold">NDB-1024</span>
-            </div>
-            <Badge variant="default">Online</Badge>
-          </div>
-          <div className="text-xs space-y-2 text-muted-foreground">
-            <div>Model: Hino Poncho 2023</div>
-            <div>Seating Capacity: 30</div>
-            <div>CV Stream: rtsp://192.168.1.100:8554/cam1</div>
-            <div>GPS Device: Teltonika FMB920</div>
-          </div>
-          <Button variant="outline" size="sm" className="w-full">
-            <Settings className="w-3.5 h-3.5 mr-1" /> Configure Sensors
-          </Button>
-        </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {vehicles.map((v) => {
+          const route = routes.find((r) => r.id === v.routeId);
+          return (
+            <div key={v.id} className="p-5 rounded-xl border bg-card space-y-3 shadow-sm">
+              <div className="flex items-start justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-lg bg-emerald-500/10 text-emerald-600">
+                    <Bus className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="font-bold">{v.plateNumber}</div>
+                    <div className="text-xs text-muted-foreground">{v.model}</div>
+                  </div>
+                </div>
+                <Badge variant={v.isActive ? "default" : "secondary"}>
+                  {v.isActive ? "Active Service" : "Disabled"}
+                </Badge>
+              </div>
 
-        <div className="p-5 border rounded-xl bg-card shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Bus className="w-5 h-5 text-primary" />
-              <span className="font-semibold">ABC-5678</span>
-            </div>
-            <Badge variant="default">Online</Badge>
-          </div>
-          <div className="text-xs space-y-2 text-muted-foreground">
-            <div>Model: ISUZU QKR77</div>
-            <div>Seating Capacity: 26</div>
-            <div>CV Stream: rtsp://192.168.1.101:8554/cam1</div>
-            <div>GPS Device: Teltonika FMB920</div>
-          </div>
-          <Button variant="outline" size="sm" className="w-full">
-            <Settings className="w-3.5 h-3.5 mr-1" /> Configure Sensors
-          </Button>
-        </div>
+              <div className="grid grid-cols-2 gap-2 text-xs bg-muted/40 p-3 rounded-lg">
+                <div>Route: <strong>{route?.code}</strong></div>
+                <div>Capacity: <strong>{v.capacity} pax</strong></div>
+                <div className="flex items-center gap-1">
+                  <Camera className="w-3.5 h-3.5 text-emerald-500" />
+                  CV Status: <strong>{v.cvStatus}</strong>
+                </div>
+                <div>Odometer: <strong>{v.odometerKm.toLocaleString()} km</strong></div>
+              </div>
 
-        <div className="p-5 border rounded-xl bg-card shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Bus className="w-5 h-5 text-primary" />
-              <span className="font-semibold">XYZ-9012</span>
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => toggleVehicleActive(v.id)}
+                >
+                  {v.isActive ? "Deactivate Unit" : "Activate Unit"}
+                </Button>
+              </div>
             </div>
-            <Badge variant="secondary">Standby</Badge>
-          </div>
-          <div className="text-xs space-y-2 text-muted-foreground">
-            <div>Model: Foton Toano</div>
-            <div>Seating Capacity: 22</div>
-            <div>CV Stream: rtsp://192.168.1.102:8554/cam1</div>
-            <div>GPS Device: Sinotrack ST-901</div>
-          </div>
-          <Button variant="outline" size="sm" className="w-full">
-            <Settings className="w-3.5 h-3.5 mr-1" /> Configure Sensors
-          </Button>
-        </div>
+          );
+        })}
       </div>
     </div>
   );

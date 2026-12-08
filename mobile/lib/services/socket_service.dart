@@ -6,18 +6,30 @@ import '../config/constants.dart';
 /// with backend for passenger counts, GPS updates, and alerts
 class SocketService {
   io.Socket? _socket;
+  final Set<String> _subscribedTrips = <String>{};
+  final Set<String> _subscribedVehicles = <String>{};
   final StreamController<Map<String, dynamic>> _passengerUpdatesController =
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<Map<String, dynamic>> _discrepancyAlertsController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final StreamController<Map<String, dynamic>> _cvHeartbeatController =
       StreamController<Map<String, dynamic>>.broadcast();
   final StreamController<bool> _connectionStateController =
       StreamController<bool>.broadcast();
 
   Stream<Map<String, dynamic>> get passengerUpdates => _passengerUpdatesController.stream;
   Stream<Map<String, dynamic>> get discrepancyAlerts => _discrepancyAlertsController.stream;
+  Stream<Map<String, dynamic>> get cvHeartbeats => _cvHeartbeatController.stream;
   Stream<bool> get isConnectedStream => _connectionStateController.stream;
 
   bool get isConnected => _socket?.connected ?? false;
+
+  Map<String, dynamic>? _asStringMap(dynamic data) {
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
+    }
+    return null;
+  }
 
   /// Connect to the Socket.IO server
   void connect({String? authToken}) {
@@ -31,7 +43,7 @@ class SocketService {
     _socket = io.io(
       AppConstants.wsUrl,
       io.OptionBuilder()
-          .setTransports(<String>['websocket'])
+          .setTransports(<String>['websocket', 'polling'])
           .enableAutoConnect()
           .enableReconnection()
           .setReconnectionDelay(2000)
@@ -42,6 +54,12 @@ class SocketService {
 
     _socket?.onConnect((_) {
       _connectionStateController.add(true);
+      for (final String tripId in _subscribedTrips) {
+        _socket?.emit('subscribe:trip', tripId);
+      }
+      for (final String vehicleId in _subscribedVehicles) {
+        _socket?.emit('subscribe:vehicle', vehicleId);
+      }
     });
 
     _socket?.onDisconnect((_) {
@@ -50,14 +68,23 @@ class SocketService {
 
     // Listen to backend events
     _socket?.on('passenger:update', (dynamic data) {
-      if (data is Map<String, dynamic>) {
-        _passengerUpdatesController.add(data);
+      final Map<String, dynamic>? parsed = _asStringMap(data);
+      if (parsed != null) {
+        _passengerUpdatesController.add(parsed);
       }
     });
 
     _socket?.on('discrepancy:alert', (dynamic data) {
-      if (data is Map<String, dynamic>) {
-        _discrepancyAlertsController.add(data);
+      final Map<String, dynamic>? parsed = _asStringMap(data);
+      if (parsed != null) {
+        _discrepancyAlertsController.add(parsed);
+      }
+    });
+
+    _socket?.on('cv:heartbeat', (dynamic data) {
+      final Map<String, dynamic>? parsed = _asStringMap(data);
+      if (parsed != null) {
+        _cvHeartbeatController.add(parsed);
       }
     });
   }
@@ -102,23 +129,37 @@ class SocketService {
 
   /// Subscribe to trip and vehicle rooms on backend
   void subscribeToTrip(String tripId) {
-    _socket?.emit('subscribe:trip', tripId);
+    _subscribedTrips.add(tripId);
+    if (isConnected) {
+      _socket?.emit('subscribe:trip', tripId);
+    }
   }
 
   void unsubscribeFromTrip(String tripId) {
-    _socket?.emit('unsubscribe:trip', tripId);
+    _subscribedTrips.remove(tripId);
+    if (isConnected) {
+      _socket?.emit('unsubscribe:trip', tripId);
+    }
   }
 
   void subscribeToVehicle(String vehicleId) {
-    _socket?.emit('subscribe:vehicle', vehicleId);
+    _subscribedVehicles.add(vehicleId);
+    if (isConnected) {
+      _socket?.emit('subscribe:vehicle', vehicleId);
+    }
   }
 
   void unsubscribeFromVehicle(String vehicleId) {
-    _socket?.emit('unsubscribe:vehicle', vehicleId);
+    _subscribedVehicles.remove(vehicleId);
+    if (isConnected) {
+      _socket?.emit('unsubscribe:vehicle', vehicleId);
+    }
   }
 
   /// Disconnect socket
   void disconnect() {
+    _subscribedTrips.clear();
+    _subscribedVehicles.clear();
     _socket?.disconnect();
     _socket?.dispose();
     _socket = null;
@@ -129,6 +170,7 @@ class SocketService {
     disconnect();
     _passengerUpdatesController.close();
     _discrepancyAlertsController.close();
+    _cvHeartbeatController.close();
     _connectionStateController.close();
   }
 }

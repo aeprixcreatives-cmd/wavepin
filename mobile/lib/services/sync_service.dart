@@ -14,6 +14,12 @@ class SyncService {
 
   Timer? _syncTimer;
   bool _isSyncing = false;
+  final StreamController<int> _syncCompletedController = StreamController<int>.broadcast();
+  final StreamController<Map<String, String>> _tripRemappedController =
+      StreamController<Map<String, String>>.broadcast();
+
+  Stream<int> get onSyncCompleted => _syncCompletedController.stream;
+  Stream<Map<String, String>> get onTripRemapped => _tripRemappedController.stream;
 
   SyncService({
     ApiService? apiService,
@@ -58,6 +64,14 @@ class SyncService {
     }
   }
 
+  String _rewriteString(String input, Map<String, String> remap) {
+    String result = input;
+    remap.forEach((String localId, String serverId) {
+      result = result.replaceAll(localId, serverId);
+    });
+    return result;
+  }
+
   /// Process all pending queued requests in FIFO order
   Future<int> processSyncQueue() async {
     if (_isSyncing) return 0;
@@ -67,20 +81,61 @@ class SyncService {
 
     _isSyncing = true;
     int syncedCount = 0;
+    final Map<String, String> tripIdRemap = <String, String>{};
 
     try {
       final List<SyncQueueItem> queue = await _localDbService.getPendingSyncQueue();
 
       for (final SyncQueueItem item in queue) {
         try {
+          final String targetEndpoint = _rewriteString(item.endpoint, tripIdRemap);
+          final Map<String, dynamic> requestPayload = Map<String, dynamic>.from(item.payload);
+          final String? localTripId = requestPayload.remove('_localTripId') as String? ??
+              requestPayload.remove('localTripId') as String?;
+          final String? localEventId = requestPayload.remove('_localEventId') as String?;
+
+          if (requestPayload['tripId'] is String) {
+            requestPayload['tripId'] = _rewriteString(
+              requestPayload['tripId'] as String,
+              tripIdRemap,
+            );
+          }
+
+          Response<dynamic>? response;
           if (item.method == 'POST') {
-            await _apiService.post<dynamic>(item.endpoint, data: item.payload);
+            response = await _apiService.post<dynamic>(targetEndpoint, data: requestPayload);
           } else if (item.method == 'PUT') {
-            await _apiService.put<dynamic>(item.endpoint, data: item.payload);
+            response = await _apiService.put<dynamic>(targetEndpoint, data: requestPayload);
           } else if (item.method == 'PATCH') {
-            await _apiService.patch<dynamic>(item.endpoint, data: item.payload);
+            response = await _apiService.patch<dynamic>(targetEndpoint, data: requestPayload);
           } else if (item.method == 'DELETE') {
-            await _apiService.delete<dynamic>(item.endpoint, data: item.payload);
+            response = await _apiService.delete<dynamic>(targetEndpoint, data: requestPayload);
+          }
+
+          if (targetEndpoint == '/trips/start' && localTripId != null && response?.data is Map) {
+            final Map<String, dynamic> raw = Map<String, dynamic>.from(response!.data as Map);
+            final Map<String, dynamic> data =
+                raw['data'] is Map ? Map<String, dynamic>.from(raw['data'] as Map) : raw;
+            final Map<String, dynamic> tripJson =
+                data['trip'] is Map ? Map<String, dynamic>.from(data['trip'] as Map) : data;
+            final String? serverTripId = tripJson['id'] as String?;
+            if (serverTripId != null && serverTripId.isNotEmpty) {
+              await _localDbService.remapTripId(localTripId, serverTripId);
+              tripIdRemap[localTripId] = serverTripId;
+              _tripRemappedController.add(<String, String>{
+                'localTripId': localTripId,
+                'serverTripId': serverTripId,
+              });
+            }
+          } else if (targetEndpoint.startsWith('/trips/') && targetEndpoint.endsWith('/end')) {
+            final List<String> parts = targetEndpoint.split('/');
+            if (parts.length >= 4) {
+              await _localDbService.markTripSynced(parts[2]);
+            }
+          }
+
+          if (localEventId != null && localEventId.isNotEmpty) {
+            await _localDbService.markEventSynced(localEventId);
           }
 
           // Successfully uploaded, remove from local queue
@@ -101,6 +156,9 @@ class SyncService {
       }
     } finally {
       _isSyncing = false;
+      if (syncedCount > 0 && !_syncCompletedController.isClosed) {
+        _syncCompletedController.add(syncedCount);
+      }
     }
 
     return syncedCount;
@@ -112,5 +170,7 @@ class SyncService {
 
   void dispose() {
     stopPeriodicSync();
+    _syncCompletedController.close();
+    _tripRemappedController.close();
   }
 }

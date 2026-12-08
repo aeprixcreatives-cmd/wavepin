@@ -31,7 +31,7 @@ router.post(
 
 router.post(
   '/fare',
-  authorize(Role.ADMIN, Role.OPERATOR, Role.CONDUCTOR),
+  authorize(Role.ADMIN, Role.OPERATOR, Role.DRIVER, Role.CONDUCTOR),
   validate(farePaymentEventSchema),
   passengerEventsController.recordFarePayment.bind(passengerEventsController),
 );

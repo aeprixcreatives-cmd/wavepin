@@ -5,9 +5,15 @@ import { Bus, Users, AlertTriangle, PhilippinePeso } from "lucide-react";
 import { StatCard } from "./stat-card";
 import { api } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
+import { useWavepinStore } from "@/stores/demoStore";
 
 export function DashboardStats() {
-  const [stats, setStats] = useState({
+  const demoVehicles = useWavepinStore((s) => s.vehicles);
+  const demoTrips = useWavepinStore((s) => s.trips);
+  const demoAlerts = useWavepinStore((s) => s.alerts);
+
+  const [isDemo, setIsDemo] = useState(true);
+  const [liveStats, setLiveStats] = useState({
     activeVehicles: 0,
     totalVehicles: 0,
     totalPassengers: 0,
@@ -17,6 +23,10 @@ export function DashboardStats() {
   });
 
   useEffect(() => {
+    const demoFlag = localStorage.getItem("wavepin_demo_mode") === "1";
+    setIsDemo(demoFlag);
+    if (demoFlag) return;
+
     const subscribedTrips = new Set<string>();
     const socket = getSocket();
 
@@ -47,7 +57,7 @@ export function DashboardStats() {
           }
         });
 
-        setStats({
+        setLiveStats({
           activeVehicles: activeTrips.length,
           totalVehicles,
           totalPassengers: ridData.totalPassengers || 0,
@@ -56,7 +66,7 @@ export function DashboardStats() {
           tripCount: revData.tripCount || 0,
         });
       } catch {
-        // Ignore transient network errors
+        setIsDemo(true);
       }
     };
 
@@ -80,6 +90,17 @@ export function DashboardStats() {
     };
   }, []);
 
+  const stats = isDemo
+    ? {
+        activeVehicles: demoTrips.filter((t) => t.status === "IN_PROGRESS").length,
+        totalVehicles: demoVehicles.length,
+        totalPassengers: demoTrips.reduce((sum, t) => sum + t.totalBoarded, 0),
+        openAlerts: demoAlerts.filter((a) => a.status === "OPEN").length,
+        totalRevenue: demoTrips.reduce((sum, t) => sum + t.revenueCollected, 0),
+        tripCount: demoTrips.length,
+      }
+    : liveStats;
+
   const fleetPct =
     stats.totalVehicles > 0
       ? Math.round((stats.activeVehicles / stats.totalVehicles) * 100)
@@ -91,25 +112,25 @@ export function DashboardStats() {
         title="Active Vehicles"
         value={`${stats.activeVehicles} / ${stats.totalVehicles}`}
         description={`${fleetPct}% fleet in operation`}
-        icon={<Bus className="w-5 h-5 text-blue-600" />}
+        icon={<Bus className="w-5 h-5 text-emerald-600" />}
       />
       <StatCard
         title="Passengers Recorded"
         value={stats.totalPassengers.toLocaleString()}
-        description={`Across ${stats.tripCount} trip(s)`}
-        icon={<Users className="w-5 h-5 text-emerald-600" />}
+        description={`Across ${stats.tripCount} shift trip(s)`}
+        icon={<Users className="w-5 h-5 text-sky-600" />}
       />
       <StatCard
         title="Discrepancy Alerts"
         value={String(stats.openAlerts)}
-        description="Open alerts for review"
-        icon={<AlertTriangle className="w-5 h-5 text-amber-600" />}
+        description="Open CV vs manual alerts"
+        icon={<AlertTriangle className="w-5 h-5 text-amber-500" />}
       />
       <StatCard
-        title="Estimated Revenue"
+        title="Collected Revenue"
         value={`₱${stats.totalRevenue.toLocaleString()}`}
-        description={`From ${stats.tripCount} trip(s)`}
-        icon={<PhilippinePeso className="w-5 h-5 text-violet-600" />}
+        description={`From ${stats.tripCount} monitored trip(s)`}
+        icon={<PhilippinePeso className="w-5 h-5 text-emerald-600" />}
       />
     </div>
   );

@@ -1,12 +1,18 @@
 """
-Person Detector module using Ultralytics YOLOv8 for PasaHero CV Module.
-Detects human passengers in video frames and outputs bounding boxes with confidence scores.
+Person Detector module for Wavepin CV Module.
+Supports Ultralytics YOLOv8 (.pt), lightweight ONNX Runtime (.onnx),
+and zero-dependency OpenCV HOG fallback ('hog') for CPU demos.
 """
 
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
+import cv2
 import numpy as np
-from ultralytics import YOLO
+
+try:
+    from ultralytics import YOLO
+except ImportError:
+    YOLO = None  # Optional: lightweight setups use ONNX or OpenCV HOG
 
 from .utils.logger import get_logger
 
@@ -29,55 +35,73 @@ class Detection:
 
 
 class PersonDetector:
-    """YOLOv8 wrapper optimized for passenger body detection."""
+    """Person detector supporting YOLOv8, ONNX Runtime, and OpenCV HOG."""
 
     def __init__(
         self,
-        model_path: str = "yolov8n.pt",
+        model_path: str = "hog",
         confidence_threshold: float = 0.45,
         iou_threshold: float = 0.50,
         target_classes: Optional[List[int]] = None,
     ):
-        """Initialize the person detector.
-
-        Args:
-            model_path: Path to PyTorch (.pt) or ONNX (.onnx) model file.
-            confidence_threshold: Minimum detection confidence threshold.
-            iou_threshold: NMS IoU threshold.
-            target_classes: Class IDs to retain (default: [0] for COCO 'person').
-        """
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
         self.iou_threshold = iou_threshold
         self.target_classes = target_classes if target_classes is not None else [0]
+        self._backend = "yolo"
+        self.model = None
+        self._onnx_session = None
+        self._hog = None
 
         logger.info(
-            "loading_yolo_model",
+            "loading_detector_model",
             model_path=self.model_path,
             confidence_threshold=self.confidence_threshold,
             iou_threshold=self.iou_threshold,
         )
 
-        try:
-            # Ultralytics auto-downloads the model if missing from local path
+        if self.model_path.lower() == "hog":
+            self._init_hog()
+        elif self.model_path.lower().endswith(".onnx") and YOLO is None:
+            self._init_onnx()
+        elif YOLO is not None:
             self.model = YOLO(self.model_path)
+            self._backend = "yolo"
             logger.info("yolo_model_loaded_successfully", model_path=self.model_path)
-        except Exception as e:
-            logger.exception("failed_loading_yolo_model", model_path=self.model_path, error=str(e))
-            raise
+        else:
+            logger.warning(
+                "ultralytics_not_installed_falling_back_to_hog",
+                requested_model=self.model_path,
+            )
+            self._init_hog()
+
+    def _init_hog(self) -> None:
+        self._hog = cv2.HOGDescriptor()
+        self._hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+        self._backend = "hog"
+        logger.info("opencv_hog_detector_ready")
+
+    def _init_onnx(self) -> None:
+        import onnxruntime as ort
+
+        self._onnx_session = ort.InferenceSession(
+            self.model_path,
+            providers=["CPUExecutionProvider"],
+        )
+        self._backend = "onnx"
+        logger.info("onnx_detector_loaded", model_path=self.model_path)
 
     def detect(self, frame: np.ndarray) -> List[Detection]:
-        """Run inference on an input frame and extract person detections.
-
-        Args:
-            frame: Video frame image in BGR format (OpenCV format).
-
-        Returns:
-            List of Detection objects matching target class and confidence threshold.
-        """
         if frame is None or frame.size == 0:
             return []
 
+        if self._backend == "hog":
+            return self._detect_hog(frame)
+        if self._backend == "onnx":
+            return self._detect_onnx(frame)
+        return self._detect_yolo(frame)
+
+    def _detect_yolo(self, frame: np.ndarray) -> List[Detection]:
         try:
             results = self.model.predict(
                 source=frame,
@@ -94,11 +118,12 @@ class PersonDetector:
             first_result = results[0]
             boxes = first_result.boxes
 
-            if boxes is None or len(boxes) == 0:
+            if boxes is None or getattr(boxes, "xyxy", None) is None:
                 return detections
 
-            # Extract coordinates, scores, and class IDs
             xyxy = boxes.xyxy.cpu().numpy()
+            if len(xyxy) == 0:
+                return detections
             confidences = boxes.conf.cpu().numpy()
             class_ids = boxes.cls.cpu().numpy().astype(int)
 
@@ -117,4 +142,86 @@ class PersonDetector:
 
         except Exception as e:
             logger.exception("detection_inference_error", error=str(e))
+            return []
+
+    def _detect_hog(self, frame: np.ndarray) -> List[Detection]:
+        try:
+            rects, weights = self._hog.detectMultiScale(
+                frame,
+                winStride=(8, 8),
+                padding=(8, 8),
+                scale=1.05,
+            )
+            detections: List[Detection] = []
+            for (x, y, w, h), weight in zip(rects, weights):
+                conf = float(min(1.0, max(0.0, weight)))
+                if conf >= self.confidence_threshold:
+                    detections.append(
+                        Detection(
+                            bbox=(float(x), float(y), float(x + w), float(y + h)),
+                            confidence=conf,
+                            class_id=0,
+                            label="person",
+                        )
+                    )
+            return detections
+        except Exception as e:
+            logger.exception("hog_detection_error", error=str(e))
+            return []
+
+    def _detect_onnx(self, frame: np.ndarray) -> List[Detection]:
+        """Run YOLOv8-format ONNX inference using onnxruntime + OpenCV NMS."""
+        try:
+            input_meta = self._onnx_session.get_inputs()[0]
+            in_h = int(input_meta.shape[2]) if len(input_meta.shape) >= 4 and isinstance(input_meta.shape[2], int) else 640
+            in_w = int(input_meta.shape[3]) if len(input_meta.shape) >= 4 and isinstance(input_meta.shape[3], int) else 640
+
+            orig_h, orig_w = frame.shape[:2]
+            resized = cv2.resize(frame, (in_w, in_h))
+            rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+            blob = np.transpose(rgb, (2, 0, 1))[np.newaxis, ...]
+
+            outputs = self._onnx_session.run(None, {input_meta.name: blob})
+            preds = np.squeeze(outputs[0])
+            if preds.ndim == 2 and preds.shape[0] < preds.shape[1]:
+                preds = preds.T  # (N, 4 + num_classes)
+
+            boxes_xywh = []
+            scores = []
+            class_ids = []
+            scale_x = orig_w / float(in_w)
+            scale_y = orig_h / float(in_h)
+
+            for row in preds:
+                cls_scores = row[4:]
+                cls_id = int(np.argmax(cls_scores))
+                conf = float(cls_scores[cls_id])
+                if cls_id in self.target_classes and conf >= self.confidence_threshold:
+                    cx, cy, bw, bh = row[:4]
+                    x1 = (cx - bw / 2.0) * scale_x
+                    y1 = (cy - bh / 2.0) * scale_y
+                    boxes_xywh.append([x1, y1, bw * scale_x, bh * scale_y])
+                    scores.append(conf)
+                    class_ids.append(cls_id)
+
+            if not boxes_xywh:
+                return []
+
+            indices = cv2.dnn.NMSBoxes(
+                boxes_xywh, scores, self.confidence_threshold, self.iou_threshold
+            )
+            detections: List[Detection] = []
+            for idx in np.array(indices).flatten():
+                x1, y1, bw, bh = boxes_xywh[idx]
+                detections.append(
+                    Detection(
+                        bbox=(float(x1), float(y1), float(x1 + bw), float(y1 + bh)),
+                        confidence=float(scores[idx]),
+                        class_id=class_ids[idx],
+                        label="person",
+                    )
+                )
+            return detections
+        except Exception as e:
+            logger.exception("onnx_detection_error", error=str(e))
             return []

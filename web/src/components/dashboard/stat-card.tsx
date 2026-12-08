@@ -23,9 +23,11 @@ export function StatCard({
 }: StatCardProps) {
   return (
     <div className={cn("p-5 border rounded-xl bg-card text-card-foreground shadow-sm", className)}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">{title}</span>
-        {icon && <div className="p-2 bg-muted/60 rounded-lg">{icon}</div>}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider truncate">
+          {title}
+        </span>
+        {icon && <div className="p-2 bg-muted/60 rounded-lg shrink-0">{icon}</div>}
       </div>
       <div className="mt-2 text-2xl font-bold tracking-tight">{value}</div>
       {(description || trend) && (

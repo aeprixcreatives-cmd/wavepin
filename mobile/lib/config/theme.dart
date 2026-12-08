@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 
-/// PasaHero Design System and Theme definitions.
+/// Wavepin Design System and Theme definitions.
 /// Built for high readability, outdoor sunlight visibility,
 /// and large touch targets suitable for drivers and conductors.
 class AppTheme {
   AppTheme._();
 
-  // Brand Colors
-  static const Color primaryBlue = Color(0xFF1E5BB8);
-  static const Color primaryDark = Color(0xFF0F3A7A);
-  static const Color secondaryCyan = Color(0xFF00A3E0);
+  // Brand Colors (Wavepin Emerald Telemetry Palette)
+  static const Color primaryEmerald = Color(0xFF059669);
+  static const Color primaryEmeraldBright = Color(0xFF10B981);
+  static const Color primaryBlue = primaryEmerald;
+  static const Color primaryDark = Color(0xFF064E3B);
+  static const Color secondaryCyan = Color(0xFF10B981);
   static const Color accentAmber = Color(0xFFF59E0B);
 
   // Status & Feedback Colors
@@ -125,23 +127,23 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: ColorScheme.fromSeed(
-        seedColor: primaryBlue,
-        primary: const Color(0xFF3B82F6),
+        seedColor: primaryEmerald,
+        primary: const Color(0xFF10B981),
         secondary: secondaryCyan,
         error: const Color(0xFFEF4444),
-        background: const Color(0xFF0F172A),
-        surface: const Color(0xFF1E293B),
+        background: const Color(0xFF09090B),
+        surface: const Color(0xFF18181B),
         brightness: Brightness.dark,
       ),
-      scaffoldBackgroundColor: const Color(0xFF0F172A),
+      scaffoldBackgroundColor: const Color(0xFF09090B),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1E293B),
+        backgroundColor: Color(0xFF18181B),
         foregroundColor: Colors.white,
         elevation: 0,
         centerTitle: true,
       ),
       cardTheme: CardThemeData(
-        color: const Color(0xFF1E293B),
+        color: const Color(0xFF18181B),
         elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
@@ -150,7 +152,7 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           minimumSize: const Size(double.infinity, buttonMinHeight),
-          backgroundColor: const Color(0xFF3B82F6),
+          backgroundColor: const Color(0xFF10B981),
           foregroundColor: Colors.white,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),

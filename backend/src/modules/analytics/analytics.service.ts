@@ -1,4 +1,5 @@
 import { prisma } from '@/config/database';
+import { parseOptionalDate } from '@/utils/ownership';
 import { AnalyticsQueryInput, VehicleAnalyticsQueryInput } from './analytics.schema';
 
 export class AnalyticsService {
@@ -7,10 +8,12 @@ export class AnalyticsService {
     if (query.vehicleId) where.vehicleId = query.vehicleId;
     if (query.routeId) where.routeId = query.routeId;
 
-    if (query.startDate || query.endDate) {
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
       where.createdAt = {};
-      if (query.startDate) where.createdAt.gte = new Date(query.startDate);
-      if (query.endDate) where.createdAt.lte = new Date(query.endDate);
+      if (startDate) where.createdAt.gte = startDate;
+      if (endDate) where.createdAt.lte = endDate;
     }
 
     const trips = await prisma.trip.findMany({
@@ -29,7 +32,6 @@ export class AnalyticsService {
       0,
     );
 
-    // Grouping summary by route
     const revenueByRoute: Record<string, number> = {};
     for (const trip of trips) {
       const routeName = trip.route.name;
@@ -49,10 +51,12 @@ export class AnalyticsService {
     if (query.vehicleId) where.vehicleId = query.vehicleId;
     if (query.routeId) where.routeId = query.routeId;
 
-    if (query.startDate || query.endDate) {
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
       where.createdAt = {};
-      if (query.startDate) where.createdAt.gte = new Date(query.startDate);
-      if (query.endDate) where.createdAt.lte = new Date(query.endDate);
+      if (startDate) where.createdAt.gte = startDate;
+      if (endDate) where.createdAt.lte = endDate;
     }
 
     const trips = await prisma.trip.findMany({
@@ -66,23 +70,27 @@ export class AnalyticsService {
     });
 
     const totalPassengers = trips.reduce((sum, t) => sum + t.totalBoarded, 0);
+    const totalPeakOccupancy = trips.reduce((sum, t) => sum + t.maxOccupancy, 0);
     const totalCapacity = trips.reduce((sum, t) => sum + t.vehicle.capacity, 0);
 
     return {
       totalPassengers,
       totalTrips: trips.length,
-      averageOccupancyRate: totalCapacity > 0 ? (totalPassengers / totalCapacity) * 100 : 0,
+      averageOccupancyRate: totalCapacity > 0 ? (totalPeakOccupancy / totalCapacity) * 100 : 0,
     };
   }
 
   async getDiscrepancyAnalytics(query: AnalyticsQueryInput) {
     const where: any = {};
     if (query.vehicleId) where.vehicleId = query.vehicleId;
+    if (query.routeId) where.trip = { routeId: query.routeId };
 
-    if (query.startDate || query.endDate) {
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
       where.timestamp = {};
-      if (query.startDate) where.timestamp.gte = new Date(query.startDate);
-      if (query.endDate) where.timestamp.lte = new Date(query.endDate);
+      if (startDate) where.timestamp.gte = startDate;
+      if (endDate) where.timestamp.lte = endDate;
     }
 
     const alerts = await prisma.discrepancyAlert.findMany({
@@ -112,13 +120,22 @@ export class AnalyticsService {
     };
   }
 
-  async getVehicleAnalytics(vehicleId: string, _query: VehicleAnalyticsQueryInput) {
+  async getVehicleAnalytics(vehicleId: string, query: VehicleAnalyticsQueryInput) {
+    const tripWhere: any = {};
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
+      tripWhere.createdAt = {};
+      if (startDate) tripWhere.createdAt.gte = startDate;
+      if (endDate) tripWhere.createdAt.lte = endDate;
+    }
+
     const vehicle = await prisma.vehicle.findUnique({
       where: { id: vehicleId },
       include: {
         trips: {
+          where: tripWhere,
           orderBy: { createdAt: 'desc' },
-          take: 20,
         },
         discrepancyAlerts: {
           where: { status: 'OPEN' },

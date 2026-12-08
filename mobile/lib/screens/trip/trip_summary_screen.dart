@@ -19,12 +19,32 @@ class TripSummaryScreen extends ConsumerWidget {
     final PassengerState passengerState = ref.watch(passengerProvider);
     final TripState tripState = ref.watch(tripProvider);
 
-    final Trip? trip = tripState.tripHistory.isNotEmpty
-        ? tripState.tripHistory.first
-        : null;
+    Trip? trip;
+    if (tripId != null && tripId!.isNotEmpty) {
+      for (final Trip t in tripState.tripHistory) {
+        if (t.id == tripId) {
+          trip = t;
+          break;
+        }
+      }
+      if (trip == null && tripState.activeTrip?.id == tripId) {
+        trip = tripState.activeTrip;
+      }
+    }
+    trip ??= tripState.tripHistory.isNotEmpty ? tripState.tripHistory.first : null;
 
-    final int manualBoarded = passengerState.totalBoarded;
-    final int cvBoarded = passengerState.cvBoarded;
+    final bool matchesPassengerState =
+        trip == null || passengerState.totalBoarded > 0 || passengerState.actualRevenue > 0;
+    final int manualBoarded =
+        (trip != null && trip.totalBoarded > 0) ? trip.totalBoarded : passengerState.totalBoarded;
+    final int cvBoarded =
+        (trip != null && trip.cvBoarded > 0) ? trip.cvBoarded : passengerState.cvBoarded;
+    final double estRevenue = (trip != null && trip.estimatedRevenue > 0)
+        ? trip.estimatedRevenue
+        : (matchesPassengerState ? passengerState.estimatedRevenue : 0.0);
+    final double actRevenue = (trip != null && trip.actualRevenue > 0)
+        ? trip.actualRevenue
+        : (matchesPassengerState ? passengerState.actualRevenue : 0.0);
     final int difference = (manualBoarded - cvBoarded).abs();
     final bool isConsistent = difference <= 2;
 
@@ -155,7 +175,7 @@ class TripSummaryScreen extends ConsumerWidget {
                       children: <Widget>[
                         const Text('Estimated Fare Revenue:', style: TextStyle(fontSize: 15)),
                         Text(
-                          Formatters.formatCurrency(passengerState.estimatedRevenue),
+                          Formatters.formatCurrency(estRevenue),
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                       ],
@@ -166,7 +186,7 @@ class TripSummaryScreen extends ConsumerWidget {
                       children: <Widget>[
                         const Text('Collected Cash Fares:', style: TextStyle(fontSize: 15)),
                         Text(
-                          Formatters.formatCurrency(passengerState.actualRevenue),
+                          Formatters.formatCurrency(actRevenue),
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 16,

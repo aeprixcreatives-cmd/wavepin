@@ -11,23 +11,35 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
-
-const data = [
-  { time: "06:00", manual: 12, cv: 12 },
-  { time: "07:00", manual: 28, cv: 30 },
-  { time: "08:00", manual: 45, cv: 47 },
-  { time: "09:00", manual: 36, cv: 36 },
-  { time: "10:00", manual: 22, cv: 23 },
-  { time: "11:00", manual: 18, cv: 19 },
-  { time: "12:00", manual: 30, cv: 32 },
-  { time: "13:00", manual: 25, cv: 25 },
-];
+import { useWavepinStore } from "@/stores/demoStore";
 
 export function RidershipChart() {
+  const trips = useWavepinStore((s) => s.trips);
+
+  // Build reactive hourly ridership curve incorporating live demo trip activity
+  const extraBoarded = Math.max(
+    0,
+    trips.reduce((sum, t) => sum + t.totalBoarded, 0) - 364
+  );
+  const extraCv = Math.max(
+    0,
+    trips.reduce((sum, t) => sum + t.cvBoarded, 0) - 377
+  );
+
+  const data = [
+    { time: "06:00", manual: 32, cv: 33 },
+    { time: "07:00", manual: 64, cv: 67 },
+    { time: "08:00", manual: 88, cv: 92 },
+    { time: "09:00", manual: 54, cv: 56 },
+    { time: "10:00", manual: 41, cv: 41 },
+    { time: "11:00", manual: 38, cv: 39 },
+    { time: "12:00", manual: 47 + extraBoarded, cv: 49 + extraCv },
+  ];
+
   return (
     <div className="h-[280px] w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+        <LineChart data={data} margin={{ top: 10, right: 24, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
           <XAxis dataKey="time" tick={{ fontSize: 12 }} />
           <YAxis tick={{ fontSize: 12 }} />
@@ -36,8 +48,8 @@ export function RidershipChart() {
           <Line
             type="monotone"
             dataKey="manual"
-            stroke="#2563eb"
-            strokeWidth={2}
+            stroke="#0ea5e9"
+            strokeWidth={2.5}
             name="Manual Conductor Count"
             dot={{ r: 3 }}
           />
@@ -45,8 +57,8 @@ export function RidershipChart() {
             type="monotone"
             dataKey="cv"
             stroke="#10b981"
-            strokeWidth={2}
-            strokeDasharray="4 4"
+            strokeWidth={2.5}
+            strokeDasharray="5 4"
             name="YOLOv8 CV Count"
             dot={{ r: 3 }}
           />

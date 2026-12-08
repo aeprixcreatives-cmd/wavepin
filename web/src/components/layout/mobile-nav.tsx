@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { Menu, Bus } from "lucide-react";
+import { Menu } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { NavLinks } from "./nav-links";
+import { WavepinLogo } from "@/components/brand/wavepin-logo";
 
 interface MobileNavProps {
-  role?: "operator" | "admin";
+  role?: "operator" | "admin" | "driver";
 }
 
 export function MobileNav({ role = "operator" }: MobileNavProps) {
@@ -22,12 +22,17 @@ export function MobileNav({ role = "operator" }: MobileNavProps) {
         </SheetTrigger>
         <SheetContent side="left" className="w-72 p-0">
           <SheetHeader className="p-6 border-b text-left">
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-primary text-white rounded-lg">
-                <Bus className="w-5 h-5" />
-              </div>
-              <SheetTitle>PasaHero</SheetTitle>
-            </div>
+            <SheetTitle className="sr-only">Wavepin Navigation</SheetTitle>
+            <WavepinLogo
+              size="md"
+              subtitle={
+                role === "admin"
+                  ? "Admin Console"
+                  : role === "driver"
+                  ? "Crew Mobile"
+                  : "Fleet Operator"
+              }
+            />
           </SheetHeader>
           <div className="px-4 py-6">
             <NavLinks role={role} onItemClick={() => setOpen(false)} />

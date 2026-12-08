@@ -59,6 +59,15 @@ export interface FareCollectedPayload {
   timestamp: string | Date;
 }
 
+export interface CvHeartbeatPayload {
+  deviceId: string;
+  vehicleId: string;
+  fps: number;
+  model: string;
+  status: 'ONLINE' | 'DEGRADED' | 'OFFLINE';
+  lastSeenAt: string;
+}
+
 export interface ServerToClientEvents {
   'vehicle:location': (data: VehicleLocationPayload) => void;
   'passenger:update': (data: PassengerUpdatePayload) => void;
@@ -66,6 +75,7 @@ export interface ServerToClientEvents {
   'trip:ended': (data: TripEndedPayload) => void;
   'discrepancy:alert': (data: DiscrepancyAlertPayload) => void;
   'fare:collected': (data: FareCollectedPayload) => void;
+  'cv:heartbeat': (data: CvHeartbeatPayload) => void;
 }
 
 export interface ClientToServerEvents {

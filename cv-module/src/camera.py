@@ -3,6 +3,7 @@ Camera Capture module for PasaHero CV Module.
 Provides resilient video stream reading from USB webcams, RTSP IP cameras, and video files.
 """
 
+import os
 import time
 import threading
 from typing import Optional, Tuple, Union
@@ -25,16 +26,18 @@ class CameraCapture:
         fps: int = 30,
         reconnect_delay: float = 5.0,
         max_reconnect_attempts: int = 10,
+        loop_video: bool = False,
     ):
         """Initialize camera capture instance.
 
         Args:
-            source: Device index (e.g. 0 for /dev/video0) or RTSP URL string.
+            source: Device index (e.g. 0) or RTSP URL / video file path string.
             width: Target capture width in pixels.
             height: Target capture height in pixels.
             fps: Desired frame rate.
             reconnect_delay: Seconds to wait before attempting reconnection.
             max_reconnect_attempts: Max successive reconnection retries.
+            loop_video: Rewind and loop automatically when reading a local video file.
         """
         self.source = source
         self.width = width
@@ -42,6 +45,8 @@ class CameraCapture:
         self.desired_fps = fps
         self.reconnect_delay = reconnect_delay
         self.max_reconnect_attempts = max_reconnect_attempts
+        self.loop_video = loop_video
+        self._is_file_source = isinstance(source, str) and not source.lower().startswith(("rtsp://", "http://", "https://"))
 
         self.cap: Optional[cv2.VideoCapture] = None
         self._is_running: bool = False
@@ -60,10 +65,14 @@ class CameraCapture:
         """Open the video stream source."""
         logger.info("opening_camera_source", source=self.source, width=self.width, height=self.height)
         try:
-            # For USB cameras on Linux, prefer V4L2 backend
             if isinstance(self.source, int):
-                self.cap = cv2.VideoCapture(self.source, cv2.CAP_V4L2)
-                self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_V4L2
+                self.cap = cv2.VideoCapture(self.source, backend)
+                if not self.cap.isOpened():
+                    self.cap.release()
+                    self.cap = cv2.VideoCapture(self.source)
+                if self.cap.isOpened():
+                    self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             else:
                 # RTSP or file path
                 self.cap = cv2.VideoCapture(self.source)
@@ -72,9 +81,10 @@ class CameraCapture:
                 logger.error("failed_to_open_camera_source", source=self.source)
                 return False
 
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            self.cap.set(cv2.CAP_PROP_FPS, self.desired_fps)
+            if not self._is_file_source:
+                self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                self.cap.set(cv2.CAP_PROP_FPS, self.desired_fps)
 
             actual_w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             actual_h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -111,6 +121,14 @@ class CameraCapture:
 
             ret, frame = self.cap.read()
             if not ret or frame is None:
+                if self._is_file_source:
+                    if self.loop_video:
+                        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        time.sleep(0.01)
+                        continue
+                    logger.info("video_file_eof_reached")
+                    self._is_running = False
+                    break
                 logger.warning("camera_read_failed_attempting_reconnect")
                 self._handle_reconnect()
                 continue

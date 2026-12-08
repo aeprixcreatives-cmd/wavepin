@@ -66,7 +66,7 @@ export class VehiclesController {
 
   async updateLocation(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const vehicle = await vehiclesService.updateLocation(req.params.id, req.body);
+      const vehicle = await vehiclesService.updateLocation(req.params.id, req.body, req.user);
       res.status(200).json({
         status: 'success',
         message: 'Vehicle location updated',

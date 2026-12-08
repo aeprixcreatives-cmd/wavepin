@@ -15,16 +15,35 @@ export const redisConfig: RedisOptions = {
   },
 };
 
-export const redis = new Redis(redisConfig);
+export const isRedisEnabled = (): boolean => env.REDIS_ENABLED;
 
-redis.on('connect', () => {
-  logger.info(`🔴 Redis connected to ${env.REDIS_HOST}:${env.REDIS_PORT}`);
-});
+let redisInstance: Redis | null = null;
 
-redis.on('error', (err) => {
-  logger.error('❌ Redis connection error:', err);
-});
+if (env.REDIS_ENABLED) {
+  redisInstance = new Redis(redisConfig);
 
-export const createRedisClient = (): Redis => {
+  redisInstance.on('connect', () => {
+    logger.info(`🔴 Redis connected to ${env.REDIS_HOST}:${env.REDIS_PORT}`);
+  });
+
+  redisInstance.on('error', (err) => {
+    logger.error('❌ Redis connection error:', err);
+  });
+} else {
+  logger.info('ℹ️ Redis disabled (REDIS_ENABLED=false) — using zero-Redis in-process fallback');
+}
+
+export const redis: Redis | null = redisInstance;
+
+export const createRedisClient = (): Redis | null => {
+  if (!env.REDIS_ENABLED) return null;
   return new Redis(redisConfig);
+};
+
+export const closeRedis = async (): Promise<void> => {
+  if (redisInstance) {
+    await redisInstance.quit();
+    redisInstance = null;
+    logger.info('🔌 Redis connection closed');
+  }
 };

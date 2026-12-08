@@ -99,6 +99,76 @@ class LocalDbService {
     );
   }
 
+  Future<void> markTripSynced(String tripId) async {
+    final Database db = await _dbProvider.database;
+    await db.update(
+      'trips',
+      <String, dynamic>{'is_synced': 1},
+      where: 'id = ?',
+      whereArgs: <dynamic>[tripId],
+    );
+  }
+
+  Future<void> remapTripId(String localTripId, String serverTripId) async {
+    if (localTripId == serverTripId) {
+      await markTripSynced(serverTripId);
+      return;
+    }
+
+    final Database db = await _dbProvider.database;
+    await db.transaction((Transaction txn) async {
+      final List<Map<String, dynamic>> existing = await txn.query(
+        'trips',
+        where: 'id = ?',
+        whereArgs: <dynamic>[localTripId],
+        limit: 1,
+      );
+
+      if (existing.isNotEmpty) {
+        final Map<String, dynamic> row = Map<String, dynamic>.from(existing.first);
+        row['id'] = serverTripId;
+        row['is_synced'] = 1;
+        await txn.insert(
+          'trips',
+          row,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      await txn.update(
+        'passenger_events',
+        <String, dynamic>{'trip_id': serverTripId},
+        where: 'trip_id = ?',
+        whereArgs: <dynamic>[localTripId],
+      );
+
+      if (existing.isNotEmpty) {
+        await txn.delete(
+          'trips',
+          where: 'id = ?',
+          whereArgs: <dynamic>[localTripId],
+        );
+      }
+
+      await txn.rawUpdate(
+        '''
+        UPDATE sync_queue
+        SET endpoint = REPLACE(endpoint, ?, ?),
+            payload = REPLACE(payload, ?, ?)
+        WHERE endpoint LIKE ? OR payload LIKE ?
+        ''',
+        <dynamic>[
+          localTripId,
+          serverTripId,
+          localTripId,
+          serverTripId,
+          '%$localTripId%',
+          '%$localTripId%',
+        ],
+      );
+    });
+  }
+
   // SYNC QUEUE
   Future<void> addToSyncQueue(SyncQueueItem item) async {
     final Database db = await _dbProvider.database;

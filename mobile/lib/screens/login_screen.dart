@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../config/routes.dart';
 import '../config/theme.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/wavepin_logo.dart';
 
 /// Login screen for Drivers, Conductors, and Operators
 class LoginScreen extends ConsumerStatefulWidget {
@@ -43,12 +44,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final AuthState authState = ref.watch(authProvider);
 
-    if (authState.isAuthenticated) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) context.go(AppRoutes.home);
-      });
-    }
-
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -61,35 +56,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   // Logo / Branding Header
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryBlue,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Icon(
-                      Icons.directions_bus_rounded,
-                      size: 48,
-                      color: Colors.white,
-                    ),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: WavepinBadge(size: 76),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                   const Text(
-                    'PasaHero',
+                    'Wavepin',
                     style: TextStyle(
                       fontSize: 32,
                       fontWeight: FontWeight.w900,
-                      color: AppTheme.primaryDark,
-                      letterSpacing: 0.5,
+                      color: Color(0xFF09090B),
+                      letterSpacing: -0.5,
                     ),
                   ),
+                  const SizedBox(height: 4),
                   const Text(
-                    'Dual-Validated Passenger Monitoring',
+                    'LIVE SIGNALS. EXACT COUNTS.',
                     style: TextStyle(
-                      fontSize: 14,
-                      color: AppTheme.neutralGray,
-                      fontWeight: FontWeight.w500,
+                      fontSize: 12,
+                      color: AppTheme.primaryEmerald,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.4,
                     ),
                   ),
                   const SizedBox(height: 36),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../config/routes.dart';
 import '../../config/theme.dart';
 import '../../models/trip.dart';
 import '../../providers/trip_provider.dart';
@@ -55,22 +57,29 @@ class _TripHistoryScreenState extends ConsumerState<TripHistoryScreen> {
                 itemBuilder: (BuildContext context, int index) {
                   final Trip trip = trips[index];
 
+                  final String shortId = trip.id.length >= 8 ? trip.id.substring(0, 8) : trip.id;
                   return Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  trip.routeName ?? 'Trip #${trip.id.substring(0, 8)}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                                  overflow: TextOverflow.ellipsis,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => context.push(
+                        AppRoutes.tripSummary,
+                        extra: <String, dynamic>{'tripId': trip.id},
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    trip.routeName ?? 'Trip #$shortId',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                              ),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                 decoration: BoxDecoration(
@@ -98,13 +107,14 @@ class _TripHistoryScreenState extends ConsumerState<TripHistoryScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: <Widget>[
                               Text('Total Boarded: ${trip.totalBoarded}'),
-                              Text(
-                                Formatters.formatCurrency(trip.actualRevenue),
-                                style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primaryBlue),
-                              ),
-                            ],
-                          ),
-                        ],
+                                Text(
+                                  Formatters.formatCurrency(trip.actualRevenue),
+                                  style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.primaryBlue),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );

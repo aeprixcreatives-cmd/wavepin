@@ -4,13 +4,6 @@ import '../services/sync_service.dart';
 import '../utils/connectivity.dart';
 import 'trip_provider.dart';
 
-final Provider<ConnectivityService> connectivityServiceProvider =
-    Provider<ConnectivityService>((Ref ref) {
-  final ConnectivityService service = ConnectivityService();
-  ref.onDispose(() => service.dispose());
-  return service;
-});
-
 class SyncStatusState {
   final int pendingCount;
   final bool isOnline;
@@ -43,6 +36,7 @@ class SyncNotifier extends StateNotifier<SyncStatusState> {
   final SyncService _syncService;
   final ConnectivityService _connectivityService;
   StreamSubscription<bool>? _connSub;
+  StreamSubscription<int>? _syncCompletedSub;
 
   SyncNotifier({
     required SyncService syncService,
@@ -69,6 +63,14 @@ class SyncNotifier extends StateNotifier<SyncStatusState> {
       }
     });
 
+    _syncCompletedSub = _syncService.onSyncCompleted.listen((int synced) async {
+      final int remaining = await _syncService.getPendingCount();
+      state = state.copyWith(
+        pendingCount: remaining,
+        lastSyncedAt: synced > 0 ? DateTime.now() : state.lastSyncedAt,
+      );
+    });
+
     _syncService.startPeriodicSync();
   }
 
@@ -89,6 +91,7 @@ class SyncNotifier extends StateNotifier<SyncStatusState> {
   @override
   void dispose() {
     _connSub?.cancel();
+    _syncCompletedSub?.cancel();
     super.dispose();
   }
 }

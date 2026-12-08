@@ -6,8 +6,8 @@ export const updateLocationSchema = z.object({
     tripId: z.string().uuid().optional().nullable(),
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
-    speed: z.number().optional().nullable(),
-    heading: z.number().optional().nullable(),
+    speed: z.number().min(0).optional().nullable(),
+    heading: z.number().min(0).max(360).optional().nullable(),
     timestamp: z.string().datetime().optional(),
   }),
 });

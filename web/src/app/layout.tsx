@@ -3,10 +3,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "PasaHero | Passenger Monitoring System",
-    template: "%s | PasaHero",
+    default: "Wavepin | Live Signals. Exact Counts.",
+    template: "%s | Wavepin",
   },
-  description: "Dual-validated passenger counting, GPS tracking, and revenue estimation for public transport",
+  description:
+    "Live Signals. Exact Counts. Dual-validated passenger counting, GPS tracking, and revenue protection for public transport.",
   icons: {
     icon: "/logo.svg",
   },

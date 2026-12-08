@@ -1,16 +1,31 @@
 import { prisma } from '@/config/database';
 import { AppError } from '@/middleware/errorHandler';
 import { parsePaginationParams, formatPaginatedResponse } from '@/utils/pagination';
-import { getSocketServer } from '@/socket';
+import { gpsService } from '@/modules/gps/gps.service';
+import { AuthUser } from '@/types/express';
 import {
   CreateVehicleInput,
   UpdateVehicleInput,
   UpdateVehicleLocationInput,
   QueryVehiclesInput,
 } from './vehicles.schema';
-import { VehicleType } from '@/types/enums';
+import { Role, VehicleType } from '@/types/enums';
 
 export class VehiclesService {
+  private async validateAssignedDriver(driverId?: string | null): Promise<void> {
+    if (!driverId) return;
+    const driver = await prisma.user.findUnique({
+      where: { id: driverId },
+      select: { id: true, role: true, isActive: true },
+    });
+    if (!driver || !driver.isActive) {
+      throw new AppError(404, 'Assigned driver not found or inactive');
+    }
+    if (driver.role !== Role.DRIVER) {
+      throw new AppError(400, 'Assigned user must have DRIVER role');
+    }
+  }
+
   async listVehicles(query: QueryVehiclesInput) {
     const { page, limit, skip } = parsePaginationParams(query);
 
@@ -76,13 +91,15 @@ export class VehiclesService {
       throw new AppError(409, 'Plate number already registered');
     }
 
+    await this.validateAssignedDriver(input.assignedDriverId);
+
     const vehicle = await prisma.vehicle.create({
       data: {
         plateNumber: input.plateNumber,
         model: input.model,
         capacity: input.capacity,
         type: input.type as VehicleType,
-        assignedDriverId: input.assignedDriverId || null,
+        assignedDriverId: input.assignedDriverId ?? null,
       },
     });
 
@@ -92,13 +109,27 @@ export class VehiclesService {
   async updateVehicle(id: string, input: UpdateVehicleInput) {
     await this.getVehicleById(id);
 
+    if (input.plateNumber !== undefined) {
+      const duplicate = await prisma.vehicle.findFirst({
+        where: { plateNumber: input.plateNumber, id: { not: id } },
+        select: { id: true },
+      });
+      if (duplicate) {
+        throw new AppError(409, 'Plate number already registered to another vehicle');
+      }
+    }
+
+    if (input.assignedDriverId !== undefined) {
+      await this.validateAssignedDriver(input.assignedDriverId);
+    }
+
     const updated = await prisma.vehicle.update({
       where: { id },
       data: {
-        ...(input.plateNumber && { plateNumber: input.plateNumber }),
-        ...(input.model && { model: input.model }),
-        ...(input.capacity && { capacity: input.capacity }),
-        ...(input.type && { type: input.type as VehicleType }),
+        ...(input.plateNumber !== undefined && { plateNumber: input.plateNumber }),
+        ...(input.model !== undefined && { model: input.model }),
+        ...(input.capacity !== undefined && { capacity: input.capacity }),
+        ...(input.type !== undefined && { type: input.type as VehicleType }),
         ...(input.assignedDriverId !== undefined && { assignedDriverId: input.assignedDriverId }),
         ...(input.isActive !== undefined && { isActive: input.isActive }),
       },
@@ -118,44 +149,20 @@ export class VehiclesService {
     return { message: 'Vehicle deactivated successfully' };
   }
 
-  async updateLocation(id: string, input: UpdateVehicleLocationInput) {
-    const vehicle = await prisma.vehicle.update({
-      where: { id },
-      data: {
-        currentLat: input.latitude,
-        currentLng: input.longitude,
-        lastLocationUpdate: new Date(),
-      },
-    });
-
-    // Record GPS log entry
-    await prisma.gpsLog.create({
-      data: {
+  async updateLocation(id: string, input: UpdateVehicleLocationInput, actor?: AuthUser) {
+    await gpsService.recordLocation(
+      {
         vehicleId: id,
-        tripId: input.tripId || null,
+        tripId: input.tripId,
         latitude: input.latitude,
         longitude: input.longitude,
-        speed: input.speed || null,
-        heading: input.heading || null,
-        timestamp: new Date(),
+        speed: input.speed,
+        heading: input.heading,
       },
-    });
+      actor,
+    );
 
-    // Broadcast WebSocket location event
-    const io = getSocketServer();
-    if (io) {
-      io.to(`vehicle:${id}`).emit('vehicle:location', {
-        vehicleId: id,
-        tripId: input.tripId || undefined,
-        latitude: input.latitude,
-        longitude: input.longitude,
-        speed: input.speed || null,
-        heading: input.heading || null,
-        timestamp: new Date().toISOString(),
-      });
-    }
-
-    return vehicle;
+    return await this.getVehicleById(id);
   }
 }
 

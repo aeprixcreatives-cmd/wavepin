@@ -99,6 +99,8 @@ class PersonTracker:
             if SUPERVISION_AVAILABLE and self.tracker:
                 empty_sv_detections = sv.Detections.empty()
                 self.tracker.update_with_detections(empty_sv_detections)
+            elif not SUPERVISION_AVAILABLE or self.tracker is None:
+                self._active_tracks.clear()
             return tracked_objects
 
         if SUPERVISION_AVAILABLE and self.tracker is not None:
@@ -142,6 +144,13 @@ class PersonTracker:
             # Fallback IoU tracker stub
             tracked_objects = self._fallback_track(detections)
 
+        # Prune stale history entries not seen in active tracks
+        if len(self.track_history) > 500:
+            active_set = {obj.track_id for obj in tracked_objects}
+            stale_keys = [k for k in self.track_history if k not in active_set]
+            for k in stale_keys[: len(self.track_history) - 500]:
+                self.track_history.pop(k, None)
+
         return tracked_objects
 
     def _fallback_track(self, detections: List[Detection]) -> List[TrackedObject]:
@@ -170,6 +179,8 @@ class PersonTracker:
             if matched_id not in self.track_history:
                 self.track_history[matched_id] = []
             self.track_history[matched_id].append((cx, cy))
+            if len(self.track_history[matched_id]) > self.max_history_length:
+                self.track_history[matched_id].pop(0)
 
             tracked_objects.append(
                 TrackedObject(

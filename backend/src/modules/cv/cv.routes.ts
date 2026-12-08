@@ -24,12 +24,12 @@ const timingSafeMatch = (provided: string, expected: string): boolean => {
 
 // Middleware to authenticate edge device via CV_API_KEY
 const authenticateCvDevice = (req: Request, _res: Response, next: NextFunction) => {
-  const xApiKeyHeader = req.headers['x-api-key'];
+  const xApiKeyHeader = req.headers['x-api-key'] ?? req.headers['x-device-key'];
   const authHeader = req.headers['authorization'];
 
   let apiKey: string | undefined;
   if (typeof xApiKeyHeader === 'string' && xApiKeyHeader.length > 0) {
-    apiKey = xApiKeyHeader;
+    apiKey = xApiKeyHeader.trim();
   } else if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     apiKey = authHeader.slice(7).trim();
   }

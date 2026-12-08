@@ -1,103 +1,125 @@
-import type { Metadata } from "next";
+"use client";
+
+import React, { useState } from "react";
 import Link from "next/link";
+import { Search, Route, ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Filter, Calendar, MapPin } from "lucide-react";
-
-export const metadata: Metadata = {
-  title: "Trips",
-  description: "Monitor active and historical transit trips",
-};
-
-const tripsMock = [
-  { id: "trip-801", vehicle: "NDB-1024", route: "Cubao - Antipolo", startTime: "08:15 AM", passengerCount: 42, discrepancy: 1, status: "in-progress" },
-  { id: "trip-802", vehicle: "ABC-5678", route: "EDSA Carousel (North)", startTime: "08:30 AM", passengerCount: 68, discrepancy: 0, status: "in-progress" },
-  { id: "trip-800", vehicle: "XYZ-9012", route: "Quiapo - Commonwealth", startTime: "07:00 AM", passengerCount: 95, discrepancy: 2, status: "completed" },
-  { id: "trip-799", vehicle: "NCR-3421", route: "Alabang - Lawton", startTime: "06:45 AM", passengerCount: 110, discrepancy: 4, status: "completed" },
-];
+import { Input } from "@/components/ui/input";
+import { useWavepinStore } from "@/stores/demoStore";
 
 export default function TripsPage() {
+  const trips = useWavepinStore((s) => s.trips);
+  const vehicles = useWavepinStore((s) => s.vehicles);
+  const routes = useWavepinStore((s) => s.routes);
+
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "IN_PROGRESS" | "COMPLETED">("ALL");
+
+  const filtered = trips.filter((t) => {
+    const v = vehicles.find((veh) => veh.id === t.vehicleId);
+    const r = routes.find((rt) => rt.id === t.routeId);
+    const matchesSearch =
+      !search.trim() ||
+      t.id.toLowerCase().includes(search.toLowerCase()) ||
+      (v?.plateNumber.toLowerCase().includes(search.toLowerCase()) ?? false) ||
+      (r?.name.toLowerCase().includes(search.toLowerCase()) ?? false);
+    const matchesStatus = statusFilter === "ALL" || t.status === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Trip Monitoring</h1>
-          <p className="text-sm text-muted-foreground">
-            Audit dual-validated passenger counts, route histories, and active trips
-          </p>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Trips & Audits</h1>
+        <p className="text-sm text-muted-foreground">
+          Inspect live and completed trips with manual vs computer-vision passenger reconciliation
+        </p>
+      </div>
+
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" />
+          <Input
+            placeholder="Search trip ID, plate, or route..."
+            className="pl-9"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm">
-            <Calendar className="w-4 h-4 mr-2" /> Select Date
-          </Button>
-          <Button variant="outline" size="sm">
-            <Filter className="w-4 h-4 mr-2" /> Filter
-          </Button>
+        <div className="inline-flex rounded-lg border bg-card p-1 text-xs">
+          {(["ALL", "IN_PROGRESS", "COMPLETED"] as const).map((st) => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 rounded-md font-medium transition ${
+                statusFilter === st
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {st === "ALL" ? "All" : st === "IN_PROGRESS" ? "Active" : "Completed"}
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
-        <div className="p-4 border-b flex items-center justify-between">
-          <input
-            type="search"
-            placeholder="Search trip ID, route, or plate..."
-            className="w-full max-w-sm px-3 py-2 text-sm border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-primary"
-          />
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-muted/50 text-muted-foreground text-xs uppercase">
-              <tr>
-                <th className="px-4 py-3">Trip ID</th>
-                <th className="px-4 py-3">Vehicle</th>
-                <th className="px-4 py-3">Route</th>
-                <th className="px-4 py-3">Start Time</th>
-                <th className="px-4 py-3">Passengers</th>
-                <th className="px-4 py-3">Discrepancy</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {tripsMock.map((trip) => (
-                <tr key={trip.id} className="hover:bg-muted/30 transition">
-                  <td className="px-4 py-3 font-mono font-medium text-primary">
-                    {trip.id.toUpperCase()}
+      <div className="rounded-xl border bg-card shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="border-b bg-muted/40 text-xs text-muted-foreground uppercase">
+            <tr>
+              <th className="text-left p-3.5">Trip</th>
+              <th className="text-left p-3.5">Vehicle</th>
+              <th className="text-left p-3.5">Route</th>
+              <th className="text-right p-3.5">Manual / CV</th>
+              <th className="text-right p-3.5">Revenue</th>
+              <th className="text-center p-3.5">Status</th>
+              <th className="text-right p-3.5">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {filtered.map((t) => {
+              const v = vehicles.find((veh) => veh.id === t.vehicleId);
+              const r = routes.find((rt) => rt.id === t.routeId);
+              const diff = t.cvBoarded - t.totalBoarded;
+
+              return (
+                <tr key={t.id} className="hover:bg-muted/30 transition">
+                  <td className="p-3.5 font-mono font-semibold text-primary">
+                    {t.id.toUpperCase()}
                   </td>
-                  <td className="px-4 py-3 font-medium">{trip.vehicle}</td>
-                  <td className="px-4 py-3 text-muted-foreground flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-muted-foreground" />
-                    <span>{trip.route}</span>
-                  </td>
-                  <td className="px-4 py-3">{trip.startTime}</td>
-                  <td className="px-4 py-3">{trip.passengerCount} pax</td>
-                  <td className="px-4 py-3">
-                    {trip.discrepancy > 0 ? (
-                      <span className="text-amber-600 font-semibold">{trip.discrepancy} flags</span>
-                    ) : (
-                      <span className="text-emerald-600">Clean</span>
+                  <td className="p-3.5 font-medium">{v?.plateNumber || "—"}</td>
+                  <td className="p-3.5 text-muted-foreground">{r?.code || "—"}</td>
+                  <td className="p-3.5 text-right">
+                    <span className="font-semibold">{t.totalBoarded}</span> /{" "}
+                    <span className="text-emerald-600 font-semibold">{t.cvBoarded}</span>
+                    {diff !== 0 && (
+                      <span className="ml-1.5 text-[11px] text-amber-600 font-semibold">
+                        ({diff > 0 ? `+${diff}` : diff})
+                      </span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
-                    {trip.status === "in-progress" ? (
-                      <Badge variant="default">In Progress</Badge>
-                    ) : (
-                      <Badge variant="secondary">Completed</Badge>
-                    )}
+                  <td className="p-3.5 text-right font-semibold">
+                    ₱{t.revenueCollected.toLocaleString()}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="p-3.5 text-center">
+                    <Badge variant={t.status === "IN_PROGRESS" ? "default" : "secondary"}>
+                      {t.status === "IN_PROGRESS" ? "Active" : "Completed"}
+                    </Badge>
+                  </td>
+                  <td className="p-3.5 text-right">
                     <Link
-                      href={`/trips/${trip.id}`}
-                      className="text-xs font-semibold text-primary hover:underline"
+                      href={`/trips/${t.id}`}
+                      className="inline-flex items-center text-xs font-semibold text-primary hover:underline"
                     >
-                      View Report
+                      Inspect <ArrowRight className="w-3.5 h-3.5 ml-1" />
                     </Link>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

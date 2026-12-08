@@ -1,11 +1,41 @@
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/config/database';
 import { AppError } from '@/middleware/errorHandler';
-import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '@/utils/jwt';
+import { generateAccessToken, generateRefreshToken, verifyAccessToken, verifyRefreshToken } from '@/utils/jwt';
+import {
+  storeRefreshToken,
+  isRefreshTokenActive,
+  revokeRefreshToken,
+  revokeAccessToken,
+} from '@/utils/tokenStore';
+import { AuthUser } from '@/types/express';
 import { RegisterInput, LoginInput } from './auth.schema';
 import { Role } from '@/types/enums';
 
+const REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 export class AuthService {
+  private async issueTokenPair(user: {
+    id: string;
+    email: string;
+    role: Role;
+    firstName: string;
+    lastName: string;
+  }) {
+    const accessToken = generateAccessToken(user);
+    const refreshToken = generateRefreshToken(user);
+
+    const decodedRefresh = verifyRefreshToken(refreshToken);
+    if (decodedRefresh.jti) {
+      const ttl = decodedRefresh.exp
+        ? Math.max(60, decodedRefresh.exp - Math.floor(Date.now() / 1000))
+        : REFRESH_TTL_SECONDS;
+      await storeRefreshToken(decodedRefresh.jti, user.id, ttl);
+    }
+
+    return { accessToken, refreshToken };
+  }
+
   async register(input: RegisterInput) {
     const existingUser = await prisma.user.findUnique({
       where: { email: input.email },
@@ -29,8 +59,13 @@ export class AuthService {
       },
     });
 
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    const { accessToken, refreshToken } = await this.issueTokenPair({
+      id: user.id,
+      email: user.email,
+      role: user.role as Role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    });
 
     return {
       user: {
@@ -59,8 +94,13 @@ export class AuthService {
       throw new AppError(401, 'Invalid email or password');
     }
 
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    const { accessToken, refreshToken } = await this.issueTokenPair({
+      id: user.id,
+      email: user.email,
+      role: user.role as Role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    });
 
     return {
       user: {
@@ -76,25 +116,52 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string) {
+    let decoded: AuthUser;
     try {
-      const decoded = verifyRefreshToken(refreshToken);
-      const user = await prisma.user.findUnique({
-        where: { id: decoded.id },
-      });
-
-      if (!user || !user.isActive) {
-        throw new AppError(401, 'User no longer exists or is inactive');
-      }
-
-      const accessToken = generateAccessToken(user);
-      const newRefreshToken = generateRefreshToken(user);
-
-      return {
-        accessToken,
-        refreshToken: newRefreshToken,
-      };
-    } catch (_error) {
+      decoded = verifyRefreshToken(refreshToken);
+    } catch {
       throw new AppError(401, 'Invalid or expired refresh token');
+    }
+
+    if (!decoded.jti || !(await isRefreshTokenActive(decoded.jti))) {
+      throw new AppError(401, 'Refresh token has been revoked or already used');
+    }
+
+    // Rotate: revoke old refresh token before issuing new pair
+    await revokeRefreshToken(decoded.jti);
+
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.id },
+    });
+
+    if (!user || !user.isActive) {
+      throw new AppError(401, 'User no longer exists or is inactive');
+    }
+
+    return await this.issueTokenPair({
+      id: user.id,
+      email: user.email,
+      role: user.role as Role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+    });
+  }
+
+  async logout(user?: AuthUser, refreshToken?: string): Promise<void> {
+    if (user?.jti) {
+      const ttl = user.exp ? Math.max(1, user.exp - Math.floor(Date.now() / 1000)) : 15 * 60;
+      await revokeAccessToken(user.jti, ttl);
+    }
+
+    if (refreshToken) {
+      try {
+        const decoded = verifyRefreshToken(refreshToken);
+        if (decoded.jti) {
+          await revokeRefreshToken(decoded.jti);
+        }
+      } catch {
+        // Ignore invalid refresh token during logout
+      }
     }
   }
 
@@ -122,3 +189,6 @@ export class AuthService {
 }
 
 export const authService = new AuthService();
+
+// Re-export verifyAccessToken only for type safety if needed externally
+export { verifyAccessToken };

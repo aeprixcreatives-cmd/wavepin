@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '@/config/env';
 import { AuthUser } from '@/types/express';
@@ -13,6 +14,8 @@ export interface TokenPayload {
 
 interface VerifiedClaims extends AuthUser {
   tokenType?: 'access' | 'refresh';
+  jti?: string;
+  exp?: number;
 }
 
 export const generateAccessToken = (user: TokenPayload): string => {
@@ -24,6 +27,7 @@ export const generateAccessToken = (user: TokenPayload): string => {
       firstName: user.firstName,
       lastName: user.lastName,
       tokenType: 'access',
+      jti: crypto.randomUUID(),
     },
     env.JWT_ACCESS_SECRET,
     { expiresIn: env.JWT_ACCESS_EXPIRES_IN as any, algorithm: 'HS256' },
@@ -37,6 +41,7 @@ export const generateRefreshToken = (user: TokenPayload): string => {
       email: user.email,
       role: user.role,
       tokenType: 'refresh',
+      jti: crypto.randomUUID(),
     },
     env.JWT_REFRESH_SECRET,
     { expiresIn: env.JWT_REFRESH_EXPIRES_IN as any, algorithm: 'HS256' },

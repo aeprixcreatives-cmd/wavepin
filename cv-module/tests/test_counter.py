@@ -97,3 +97,44 @@ def test_counter_reset(horizontal_roi_line):
     assert counter.boarded_count == 0
     assert counter.alighted_count == 0
     assert len(counter._counted_tracks) == 0
+
+
+def test_roi_hysteresis_and_segment_bounds():
+    """Verify configured hysteresis deadband and doorway segment horizontal bounds."""
+    line = ROILine(
+        p1=Point(200, 300),
+        p2=Point(600, 300),
+        direction_in="down",
+        direction_out="up",
+        hysteresis_distance_px=30.0,
+    )
+    assert line.determine_side(Point(400, 320)) == 0  # Inside 30px deadband
+    assert line.determine_side(Point(400, 340)) == 1
+    assert line.is_near_segment(Point(400, 250)) is True
+    assert line.is_near_segment(Point(900, 250)) is False
+
+
+def test_counter_directional_classification_and_backend_payload():
+    """Verify configured down/up directions produce BOARDING/ALIGHTING and backend fields."""
+    line = ROILine(
+        p1=Point(100, 300),
+        p2=Point(700, 300),
+        direction_in="down",
+        direction_out="up",
+        hysteresis_distance_px=15.0,
+    )
+    counter = DoorCounter(roi_line=line)
+
+    counter.process_tracks([TrackedObject(track_id=10, bbox=(380, 180, 420, 260), confidence=0.91)])
+    board_events = counter.process_tracks([TrackedObject(track_id=10, bbox=(380, 340, 420, 420), confidence=0.91)])
+    assert len(board_events) == 1
+    assert board_events[0].event_type == PassengerEventType.BOARDING
+    payload = board_events[0].to_dict(vehicle_id="veh-001", device_id="cv-edge-001")
+    assert payload["direction"] == "BOARDING"
+    assert payload["count"] == 1
+    assert payload["trackId"] == "10"
+
+    counter.process_tracks([TrackedObject(track_id=11, bbox=(380, 340, 420, 420), confidence=0.88)])
+    alight_events = counter.process_tracks([TrackedObject(track_id=11, bbox=(380, 180, 420, 260), confidence=0.88)])
+    assert len(alight_events) == 1
+    assert alight_events[0].event_type == PassengerEventType.ALIGHTING

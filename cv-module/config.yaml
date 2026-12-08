@@ -43,8 +43,8 @@ counter:
 
 api:
   url: "http://localhost:4000/api/v1"
-  events_endpoint: "/events/cv"
-  heartbeat_endpoint: "/devices/heartbeat"
+  events_endpoint: "/cv/detect"
+  heartbeat_endpoint: "/cv/heartbeat"
   upload_snapshot_endpoint: "/events/snapshot"
   timeout_seconds: 5.0
   max_retries: 3

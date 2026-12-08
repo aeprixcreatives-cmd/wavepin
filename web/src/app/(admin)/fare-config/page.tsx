@@ -1,99 +1,105 @@
-import type { Metadata } from "next";
-import { PhilippinePeso, Save, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+"use client";
 
-export const metadata: Metadata = {
-  title: "Fare Configuration | Admin",
-  description: "Configure fare matrix, distance rates, and discount rules",
-};
+import React, { useState } from "react";
+import { DollarSign, CheckCircle2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { useWavepinStore } from "@/stores/demoStore";
 
 export default function FareConfigPage() {
+  const fareConfigs = useWavepinStore((s) => s.fareConfigs);
+  const routes = useWavepinStore((s) => s.routes);
+  const updateFareConfig = useWavepinStore((s) => s.updateFareConfig);
+  const [savedId, setSavedId] = useState<string | null>(null);
+
+  const handleSave = (id: string) => {
+    setSavedId(id);
+    setTimeout(() => setSavedId(null), 1800);
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Fare Matrix & Pricing Rules</h1>
-          <p className="text-sm text-muted-foreground">
-            LTFRB standard fare structure, distance-based calculation, and discount categories
-          </p>
-        </div>
-        <Button size="sm">
-          <Save className="w-4 h-4 mr-2" /> Save Changes
-        </Button>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+          <DollarSign className="w-6 h-6 text-emerald-500" /> LTFRB Fare Matrices
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Configure base fares and per-km rates — changes recalculate the Expected Income Predictor automatically
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="p-6 border rounded-xl bg-card shadow-sm space-y-4">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <PhilippinePeso className="w-4 h-4 text-primary" /> Base Fare Parameters
-          </h2>
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Base Fare (First 4 km)</label>
-              <div className="relative mt-1">
-                <span className="absolute left-3 top-2 text-sm text-muted-foreground">₱</span>
-                <input
-                  type="number"
-                  defaultValue="13.00"
-                  step="0.50"
-                  className="w-full pl-8 pr-3 py-2 border rounded-md text-sm bg-background"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Per Succeeding Kilometer</label>
-              <div className="relative mt-1">
-                <span className="absolute left-3 top-2 text-sm text-muted-foreground">₱</span>
-                <input
-                  type="number"
-                  defaultValue="1.80"
-                  step="0.10"
-                  className="w-full pl-8 pr-3 py-2 border rounded-md text-sm bg-background"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Base Distance Threshold (km)</label>
-              <input
-                type="number"
-                defaultValue="4"
-                className="w-full mt-1 px-3 py-2 border rounded-md text-sm bg-background"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="p-6 border rounded-xl bg-card shadow-sm space-y-4">
-          <h2 className="text-base font-semibold">Special Discount Matrix</h2>
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Student Discount (%)</label>
-              <input
-                type="number"
-                defaultValue="20"
-                className="w-full mt-1 px-3 py-2 border rounded-md text-sm bg-background"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">Senior Citizen Discount (%)</label>
-              <input
-                type="number"
-                defaultValue="20"
-                className="w-full mt-1 px-3 py-2 border rounded-md text-sm bg-background"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground">PWD Discount (%)</label>
-              <input
-                type="number"
-                defaultValue="20"
-                className="w-full mt-1 px-3 py-2 border rounded-md text-sm bg-background"
-              />
-            </div>
-          </div>
-        </div>
+      <div className="rounded-xl border bg-card shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="border-b bg-muted/40 text-xs text-muted-foreground uppercase">
+            <tr>
+              <th className="text-left p-3.5">Route</th>
+              <th className="text-left p-3.5">Vehicle Type</th>
+              <th className="text-left p-3.5">Class</th>
+              <th className="text-left p-3.5">Base Fare (₱)</th>
+              <th className="text-left p-3.5">Base Dist (km)</th>
+              <th className="text-left p-3.5">Per-Km (₱)</th>
+              <th className="text-right p-3.5">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {fareConfigs.map((fc) => {
+              const route = routes.find((r) => r.id === fc.routeId);
+              return (
+                <tr key={fc.id}>
+                  <td className="p-3.5 font-medium">{route?.code || fc.routeId}</td>
+                  <td className="p-3.5 text-xs text-muted-foreground">{fc.vehicleType}</td>
+                  <td className="p-3.5">
+                    <Badge variant={fc.fareType === "REGULAR" ? "default" : "secondary"}>
+                      {fc.fareType}
+                    </Badge>
+                  </td>
+                  <td className="p-3.5 w-28">
+                    <Input
+                      type="number"
+                      step="0.5"
+                      value={fc.baseFare}
+                      onChange={(e) =>
+                        updateFareConfig(fc.id, { baseFare: Number(e.target.value) || 0 })
+                      }
+                    />
+                  </td>
+                  <td className="p-3.5 w-28">
+                    <Input
+                      type="number"
+                      step="0.5"
+                      value={fc.baseDistanceKm}
+                      onChange={(e) =>
+                        updateFareConfig(fc.id, { baseDistanceKm: Number(e.target.value) || 1 })
+                      }
+                    />
+                  </td>
+                  <td className="p-3.5 w-28">
+                    <Input
+                      type="number"
+                      step="0.1"
+                      value={fc.perKmRate}
+                      onChange={(e) =>
+                        updateFareConfig(fc.id, { perKmRate: Number(e.target.value) || 0 })
+                      }
+                    />
+                  </td>
+                  <td className="p-3.5 text-right">
+                    <Button size="sm" variant="outline" onClick={() => handleSave(fc.id)}>
+                      {savedId === fc.id ? (
+                        <span className="text-emerald-600 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Saved
+                        </span>
+                      ) : (
+                        "Apply"
+                      )}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

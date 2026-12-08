@@ -2,10 +2,12 @@ import { prisma } from '@/config/database';
 import { AppError } from '@/middleware/errorHandler';
 import { getSocketServer } from '@/socket';
 import { parsePaginationParams, formatPaginatedResponse } from '@/utils/pagination';
+import { assertVehicleAccess, parseOptionalDate } from '@/utils/ownership';
+import { AuthUser } from '@/types/express';
 import { UpdateLocationInput, GetGpsHistoryQuery } from './gps.schema';
 
 export class GpsService {
-  async recordLocation(input: UpdateLocationInput) {
+  async recordLocation(input: UpdateLocationInput, actor?: AuthUser) {
     const vehicle = await prisma.vehicle.findUnique({
       where: { id: input.vehicleId },
     });
@@ -13,6 +15,8 @@ export class GpsService {
     if (!vehicle) {
       throw new AppError(404, 'Vehicle not found');
     }
+
+    await assertVehicleAccess(vehicle.id, vehicle.assignedDriverId, actor);
 
     const recordedTime = input.timestamp ? new Date(input.timestamp) : new Date();
 
@@ -33,20 +37,18 @@ export class GpsService {
       !vehicle.lastLocationUpdate || recordedTime >= vehicle.lastLocationUpdate;
 
     const log = await prisma.$transaction(async (tx) => {
-      // 1. Save GPS log
       const createdLog = await tx.gpsLog.create({
         data: {
           vehicleId: input.vehicleId,
-          tripId: input.tripId || null,
+          tripId: input.tripId ?? null,
           latitude: input.latitude,
           longitude: input.longitude,
-          speed: input.speed || null,
-          heading: input.heading || null,
+          speed: input.speed ?? null,
+          heading: input.heading ?? null,
           timestamp: recordedTime,
         },
       });
 
-      // 2. Only update vehicle current position if timestamp is newer than last known
       if (shouldUpdateVehiclePos) {
         await tx.vehicle.update({
           where: { id: input.vehicleId },
@@ -61,16 +63,15 @@ export class GpsService {
       return createdLog;
     });
 
-    // 3. Emit real-time vehicle:location event only for latest position
     const io = getSocketServer();
     if (io && shouldUpdateVehiclePos) {
       io.to(`vehicle:${input.vehicleId}`).emit('vehicle:location', {
         vehicleId: input.vehicleId,
-        tripId: input.tripId || undefined,
+        tripId: input.tripId ?? undefined,
         latitude: input.latitude,
         longitude: input.longitude,
-        speed: input.speed || null,
-        heading: input.heading || null,
+        speed: input.speed ?? null,
+        heading: input.heading ?? null,
         timestamp: recordedTime.toISOString(),
       });
     }
@@ -83,10 +84,12 @@ export class GpsService {
 
     const where: any = { vehicleId };
     if (query.tripId) where.tripId = query.tripId;
-    if (query.startDate || query.endDate) {
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
       where.timestamp = {};
-      if (query.startDate) where.timestamp.gte = new Date(query.startDate);
-      if (query.endDate) where.timestamp.lte = new Date(query.endDate);
+      if (startDate) where.timestamp.gte = startDate;
+      if (endDate) where.timestamp.lte = endDate;
     }
 
     const [total, logs] = await Promise.all([

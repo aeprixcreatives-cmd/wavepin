@@ -4,7 +4,7 @@ import { gpsService } from './gps.service';
 export class GpsController {
   async updateLocation(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const log = await gpsService.recordLocation(req.body);
+      const log = await gpsService.recordLocation(req.body, req.user);
       res.status(201).json({
         status: 'success',
         message: 'GPS location recorded',

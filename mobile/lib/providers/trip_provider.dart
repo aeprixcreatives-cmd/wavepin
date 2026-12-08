@@ -1,10 +1,19 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../models/trip.dart';
 import '../services/api_service.dart';
 import '../services/local_db_service.dart';
 import '../services/sync_service.dart';
+import '../utils/connectivity.dart';
 import 'auth_provider.dart';
+
+final Provider<ConnectivityService> connectivityServiceProvider =
+    Provider<ConnectivityService>((Ref ref) {
+  final ConnectivityService service = ConnectivityService();
+  ref.onDispose(() => service.dispose());
+  return service;
+});
 
 final Provider<LocalDbService> localDbServiceProvider = Provider<LocalDbService>((Ref ref) {
   return LocalDbService();
@@ -13,7 +22,14 @@ final Provider<LocalDbService> localDbServiceProvider = Provider<LocalDbService>
 final Provider<SyncService> syncServiceProvider = Provider<SyncService>((Ref ref) {
   final ApiService apiService = ref.watch(apiServiceProvider);
   final LocalDbService localDbService = ref.watch(localDbServiceProvider);
-  return SyncService(apiService: apiService, localDbService: localDbService);
+  final ConnectivityService connectivityService = ref.watch(connectivityServiceProvider);
+  final SyncService syncService = SyncService(
+    apiService: apiService,
+    localDbService: localDbService,
+    connectivityService: connectivityService,
+  );
+  ref.onDispose(() => syncService.dispose());
+  return syncService;
 });
 
 class TripState {
@@ -49,6 +65,7 @@ class TripNotifier extends StateNotifier<TripState> {
   final ApiService _apiService;
   final LocalDbService _localDbService;
   final SyncService _syncService;
+  StreamSubscription<Map<String, String>>? _remapSub;
 
   TripNotifier({
     required ApiService apiService,
@@ -58,7 +75,18 @@ class TripNotifier extends StateNotifier<TripState> {
         _localDbService = localDbService,
         _syncService = syncService,
         super(const TripState()) {
+    _remapSub = _syncService.onTripRemapped.listen((Map<String, String> remap) {
+      if (state.activeTrip?.id == remap['localTripId']) {
+        loadActiveTrip();
+      }
+    });
     loadActiveTrip();
+  }
+
+  @override
+  void dispose() {
+    _remapSub?.cancel();
+    super.dispose();
   }
 
   /// Check SQLite or backend for any ongoing active trip
@@ -149,7 +177,10 @@ class TripNotifier extends StateNotifier<TripState> {
     await _syncService.queueRequest(
       endpoint: '/trips/start',
       method: 'POST',
-      payload: startPayload,
+      payload: <String, dynamic>{
+        ...startPayload,
+        '_localTripId': tripId,
+      },
     );
 
     return true;
@@ -161,7 +192,8 @@ class TripNotifier extends StateNotifier<TripState> {
     if (current == null) return false;
 
     state = state.copyWith(isLoading: true);
-    final Trip completedTrip = current.copyWith(
+    final Trip latest = await _localDbService.getTripById(current.id) ?? current;
+    final Trip completedTrip = latest.copyWith(
       endTime: DateTime.now(),
       status: TripStatus.completed,
       isSynced: false,
@@ -175,7 +207,7 @@ class TripNotifier extends StateNotifier<TripState> {
     );
 
     await _syncService.queueRequest(
-      endpoint: '/trips/${current.id}/end',
+      endpoint: '/trips/${latest.id}/end',
       method: 'POST',
       payload: <String, dynamic>{},
     );

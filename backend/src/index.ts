@@ -4,7 +4,8 @@ import { initSocket } from './socket';
 import { env } from './config/env';
 import { logger } from './utils/logger';
 import { connectDatabase, disconnectDatabase } from './config/database';
-import { redis } from './config/redis';
+import { closeRedis } from './config/redis';
+import { closeAllQueues } from './utils/queueAdapter';
 
 const server = http.createServer(app);
 
@@ -14,17 +15,15 @@ const io = initSocket(server);
 // Start Server Function
 async function startServer(): Promise<void> {
   try {
-    // Connect to PostgreSQL database
     await connectDatabase();
 
-    // Start listening on HTTP & WebSocket port
     server.listen(env.PORT, () => {
-      logger.info(`🚀 PasaHero Backend Server running in ${env.NODE_ENV} mode`);
+      logger.info(`🚀 Wavepin Backend Server running in ${env.NODE_ENV} mode`);
       logger.info(`🌐 HTTP API: http://localhost:${env.PORT}${env.API_PREFIX}`);
       logger.info(`⚡ Socket.IO listening on port ${env.PORT}`);
     });
   } catch (error) {
-    logger.error('❌ Failed to start PasaHero backend server:', error);
+    logger.error('❌ Failed to start Wavepin backend server:', error);
     process.exit(1);
   }
 }
@@ -34,19 +33,18 @@ const handleShutdown = async (signal: string) => {
   logger.info(`⚠️ Received ${signal}. Starting graceful shutdown...`);
 
   server.close(async () => {
-    logger.info('🛑 HTTP and WebSocket server closed');
+    logger.info('🛑 HTTP server closed');
 
     try {
-      // Disconnect Prisma
+      await closeAllQueues();
       await disconnectDatabase();
+      await closeRedis();
 
-      // Disconnect Redis
-      await redis.quit();
-      logger.info('🔌 Redis connection closed');
-
-      // Close Socket.IO
-      io.close(() => {
-        logger.info('🛑 Socket.IO closed');
+      await new Promise<void>((resolve) => {
+        io.close(() => {
+          logger.info('🛑 Socket.IO closed');
+          resolve();
+        });
       });
 
       logger.info('👋 Graceful shutdown complete. Exiting process.');
@@ -57,7 +55,6 @@ const handleShutdown = async (signal: string) => {
     }
   });
 
-  // Force shutdown after timeout
   setTimeout(() => {
     logger.error('⏰ Shutdown timed out. Forcing process exit.');
     process.exit(1);
@@ -76,5 +73,4 @@ process.on('uncaughtException', (error: Error) => {
   process.exit(1);
 });
 
-// Launch server
 startServer();

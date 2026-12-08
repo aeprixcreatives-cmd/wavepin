@@ -1,100 +1,151 @@
-import type { Metadata } from "next";
+"use client";
+
+import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Bus, Camera, MapPin, Gauge } from "lucide-react";
+import { ArrowLeft, Bus, Camera, MapPin, Gauge, Users, Route } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { VehicleMap } from "@/components/maps/vehicle-map";
+import { useWavepinStore } from "@/stores/demoStore";
 
-export const metadata: Metadata = {
-  title: "Vehicle Details",
-  description: "Vehicle telemetry, camera stream, and trip inspection",
-};
+export default function VehicleDetailPage({ params }: { params: { id: string } }) {
+  const vehicles = useWavepinStore((s) => s.vehicles);
+  const routes = useWavepinStore((s) => s.routes);
+  const trips = useWavepinStore((s) => s.trips);
 
-export default function VehicleDetailPage({
-  params,
-}: {
-  params: { id: string };
-}) {
+  const vehicle = vehicles.find((v) => v.id === params.id) || vehicles[0];
+  const route = routes.find((r) => r.id === vehicle.routeId);
+  const vehicleTrips = trips.filter((t) => t.vehicleId === vehicle.id);
+  const activeTrip = vehicleTrips.find((t) => t.status === "IN_PROGRESS");
+  const occupancy = activeTrip
+    ? Math.max(0, activeTrip.totalBoarded - activeTrip.totalAlighted)
+    : 0;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Link href="/vehicles">
-          <Button variant="outline" size="sm">
-            <ArrowLeft className="w-4 h-4 mr-1" /> Back to Fleet
-          </Button>
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Vehicle #{params.id}</h1>
-          <p className="text-sm text-muted-foreground">Plate: NDB-1024 • Route 4: Cubao - Antipolo</p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="p-5 border rounded-xl bg-card space-y-4">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <Bus className="w-4 h-4 text-primary" /> Vehicle Telemetry
-          </h2>
-          <div className="space-y-2 text-sm">
-            <div className="flex justify-between py-1 border-b">
-              <span className="text-muted-foreground">Status</span>
-              <Badge variant="default">In Transit</Badge>
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/vehicles"
+            className="p-2 border rounded-lg hover:bg-muted transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </Link>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight">{vehicle.plateNumber}</h1>
+              <Badge variant={vehicle.status === "ONLINE" ? "default" : "secondary"}>
+                {vehicle.status}
+              </Badge>
             </div>
-            <div className="flex justify-between py-1 border-b">
-              <span className="text-muted-foreground">Speed</span>
-              <span className="font-semibold">34 km/h</span>
-            </div>
-            <div className="flex justify-between py-1 border-b">
-              <span className="text-muted-foreground">Current Trip</span>
-              <span className="font-mono text-primary">TRIP-801</span>
-            </div>
-            <div className="flex justify-between py-1 border-b">
-              <span className="text-muted-foreground">Driver</span>
-              <span>Juan Dela Cruz</span>
-            </div>
-            <div className="flex justify-between py-1">
-              <span className="text-muted-foreground">Conductor</span>
-              <span>Pedro Santos</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-5 border rounded-xl bg-card space-y-4">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <Gauge className="w-4 h-4 text-primary" /> Passenger Occupancy
-          </h2>
-          <div className="text-center py-4">
-            <div className="text-4xl font-extrabold text-primary">24 / 30</div>
-            <p className="text-xs text-muted-foreground mt-1">80% Load Capacity</p>
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-center text-xs">
-            <div className="p-2 rounded bg-muted">
-              <span className="block text-muted-foreground">Manual Boarded</span>
-              <span className="font-semibold text-sm">38</span>
-            </div>
-            <div className="flex flex-col justify-center p-2 rounded bg-muted">
-              <span className="text-muted-foreground">CV Boarded</span>
-              <span className="font-semibold text-sm">39</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-5 border rounded-xl bg-card space-y-4">
-          <h2 className="text-base font-semibold flex items-center gap-2">
-            <Camera className="w-4 h-4 text-primary" /> CV Optical Stream
-          </h2>
-          <div className="h-36 rounded-lg bg-slate-900 flex flex-col items-center justify-center text-slate-400 text-xs">
-            <Camera className="w-8 h-8 mb-2 opacity-50" />
-            <span>YOLOv8 Doorway Stream (30 FPS)</span>
-            <span className="text-emerald-400 font-mono mt-1">● LIVE STREAMING</span>
+            <p className="text-sm text-muted-foreground">
+              {vehicle.model} • {route?.name || "Unassigned"}
+            </p>
           </div>
         </div>
       </div>
 
-      <div className="p-5 border rounded-xl bg-card space-y-4">
-        <h2 className="text-base font-semibold flex items-center gap-2">
-          <MapPin className="w-4 h-4 text-primary" /> Live GPS Position
+      {/* Telemetry Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="p-4 rounded-xl border bg-card space-y-1">
+          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Gauge className="w-3.5 h-3.5 text-emerald-500" /> Current Speed
+          </div>
+          <div className="text-2xl font-bold">{vehicle.speed} km/h</div>
+        </div>
+        <div className="p-4 rounded-xl border bg-card space-y-1">
+          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-sky-500" /> Live Occupancy
+          </div>
+          <div className="text-2xl font-bold">
+            {occupancy} / {vehicle.capacity} pax
+          </div>
+        </div>
+        <div className="p-4 rounded-xl border bg-card space-y-1">
+          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Camera className="w-3.5 h-3.5 text-emerald-500" /> Edge CV Unit
+          </div>
+          <div className="text-2xl font-bold">{vehicle.cvStatus}</div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Simulated Overhead YOLOv8 Door View */}
+        <div className="p-5 rounded-xl border bg-card space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold text-base flex items-center gap-2">
+              <Camera className="w-4 h-4 text-emerald-500" /> Overhead Door CV Preview
+            </h2>
+            <span className="text-[11px] font-mono text-emerald-500">YOLOv8 + ByteTrack • 24 FPS</span>
+          </div>
+          <div className="aspect-video bg-zinc-950 rounded-lg border border-zinc-800 relative overflow-hidden flex items-center justify-center">
+            <svg viewBox="0 0 400 220" className="w-full h-full">
+              <rect width="400" height="220" fill="#09090B" />
+              {/* Door frame */}
+              <rect x="60" y="20" width="280" height="180" rx="6" fill="#18181B" stroke="#27272A" strokeWidth="2" />
+              {/* ROI Line */}
+              <line x1="70" y1="115" x2="330" y2="115" stroke="#10B981" strokeWidth="2.5" strokeDasharray="6 4" />
+              <text x="76" y="108" fill="#10B981" fontSize="10" fontWeight="bold">ROI THRESHOLD (IN ↓ / OUT ↑)</text>
+              {/* Simulated Bounding Boxes */}
+              <rect x="135" y="58" width="52" height="72" fill="none" stroke="#38BDF8" strokeWidth="2" rx="4" />
+              <rect x="135" y="42" width="76" height="16" fill="#38BDF8" rx="2" />
+              <text x="139" y="54" fill="#09090B" fontSize="9" fontWeight="bold">ID#104 0.94</text>
+              <circle cx="161" cy="94" r="4" fill="#38BDF8" />
+
+              <rect x="225" y="120" width="56" height="68" fill="none" stroke="#10B981" strokeWidth="2" rx="4" />
+              <rect x="225" y="104" width="84" height="16" fill="#10B981" rx="2" />
+              <text x="229" y="116" fill="#09090B" fontSize="9" fontWeight="bold">BOARDED #105</text>
+              <circle cx="253" cy="154" r="4" fill="#10B981" />
+            </svg>
+          </div>
+          <div className="flex justify-between text-xs text-muted-foreground">
+            <span>CV Boarded (Active Trip): {activeTrip?.cvBoarded ?? 0}</span>
+            <span>Manual Boarded: {activeTrip?.totalBoarded ?? 0}</span>
+          </div>
+        </div>
+
+        {/* Live GPS Map centered on this vehicle */}
+        <div className="p-5 rounded-xl border bg-card space-y-3">
+          <h2 className="font-semibold text-base flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-emerald-500" /> Live Vehicle Location
+          </h2>
+          <div className="h-[260px] rounded-lg overflow-hidden border">
+            <VehicleMap selectedVehicleId={vehicle.id} height="100%" />
+          </div>
+          <div className="text-xs text-muted-foreground flex justify-between">
+            <span>
+              Coordinates: {vehicle.lat.toFixed(5)}, {vehicle.lng.toFixed(5)}
+            </span>
+            <span>Odometer: {vehicle.odometerKm.toLocaleString()} km</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Recent Trips for this Vehicle */}
+      <div className="p-5 rounded-xl border bg-card space-y-3">
+        <h2 className="font-semibold text-base flex items-center gap-2">
+          <Route className="w-4 h-4 text-primary" /> Assigned Trips
         </h2>
-        <div className="h-64 rounded-lg bg-muted flex items-center justify-center text-muted-foreground text-sm">
-          Map telemetry view for vehicle {params.id}
+        <div className="divide-y text-sm">
+          {vehicleTrips.map((t) => (
+            <Link
+              key={t.id}
+              href={`/trips/${t.id}`}
+              className="py-3 flex items-center justify-between hover:bg-muted/40 px-2 rounded transition"
+            >
+              <div>
+                <div className="font-semibold font-mono text-primary">{t.id.toUpperCase()}</div>
+                <div className="text-xs text-muted-foreground">
+                  Manual: {t.totalBoarded} • CV: {t.cvBoarded}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="font-semibold">₱{t.revenueCollected.toLocaleString()}</div>
+                <Badge variant={t.status === "IN_PROGRESS" ? "default" : "secondary"} className="text-[10px]">
+                  {t.status}
+                </Badge>
+              </div>
+            </Link>
+          ))}
         </div>
       </div>
     </div>

@@ -3,15 +3,20 @@ import { AppError } from '@/middleware/errorHandler';
 import { getSocketServer } from '@/socket';
 import { reconciliationQueue } from '@/jobs/reconciliation.job';
 import { parsePaginationParams, formatPaginatedResponse } from '@/utils/pagination';
+import { assertTripAccess } from '@/utils/ownership';
+import { AuthUser } from '@/types/express';
 import { ManualCountEventInput, FarePaymentEventInput } from './events.schema';
 import { EventSource, EventDirection, TripStatus } from '@/types/enums';
 
 export class PassengerEventsService {
-  async recordManualCount(input: ManualCountEventInput, conductorId?: string) {
+  async recordManualCount(input: ManualCountEventInput, actor?: AuthUser) {
     const isBoarding = input.direction === EventDirection.BOARDING;
     const delta = isBoarding ? input.count : -input.count;
 
     const { event, vehicleId, currentOccupancy } = await prisma.$transaction(async (tx) => {
+      // Lock the trip row to prevent concurrent occupancy/maxOccupancy overwrite races
+      await tx.$queryRaw`SELECT id FROM trips WHERE id = ${input.tripId} FOR UPDATE`;
+
       const trip = await tx.trip.findUnique({
         where: { id: input.tripId },
       });
@@ -20,8 +25,18 @@ export class PassengerEventsService {
         throw new AppError(404, 'Trip not found');
       }
 
+      await assertTripAccess(trip, actor);
+
       if (trip.status !== TripStatus.IN_PROGRESS) {
         throw new AppError(400, `Cannot record event for trip with status '${trip.status}'`);
+      }
+
+      const currentOnboard = Math.max(0, trip.totalBoarded - trip.totalAlighted);
+      if (!isBoarding && input.count > currentOnboard) {
+        throw new AppError(
+          400,
+          `Cannot alight ${input.count} passenger(s) when current occupancy is ${currentOnboard}`,
+        );
       }
 
       const createdEvent = await tx.passengerEvent.create({
@@ -30,9 +45,9 @@ export class PassengerEventsService {
           source: EventSource.MANUAL,
           direction: input.direction,
           count: input.count,
-          latitude: input.latitude || null,
-          longitude: input.longitude || null,
-          conductorId: conductorId || null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          conductorId: actor?.id ?? null,
         },
       });
 
@@ -44,8 +59,8 @@ export class PassengerEventsService {
       await tx.trip.update({
         where: { id: input.tripId },
         data: {
-          totalBoarded: isBoarding ? { increment: input.count } : undefined,
-          totalAlighted: !isBoarding ? { increment: input.count } : undefined,
+          totalBoarded: nextBoarded,
+          totalAlighted: nextAlighted,
           maxOccupancy,
         },
       });
@@ -57,10 +72,9 @@ export class PassengerEventsService {
       };
     });
 
-    // Emit real-time passenger:update via Socket.IO
     const io = getSocketServer();
     if (io) {
-      io.to(`trip:${input.tripId}`).emit('passenger:update', {
+      io.to(`trip:${input.tripId}`).to(`vehicle:${vehicleId}`).emit('passenger:update', {
         tripId: input.tripId,
         vehicleId,
         currentCount: currentOccupancy,
@@ -71,7 +85,6 @@ export class PassengerEventsService {
       });
     }
 
-    // Trigger deduplicated reconciliation job in Bull queue
     await reconciliationQueue.add(
       {
         tripId: input.tripId,
@@ -89,7 +102,7 @@ export class PassengerEventsService {
     return event;
   }
 
-  async recordFarePayment(input: FarePaymentEventInput, conductorId?: string) {
+  async recordFarePayment(input: FarePaymentEventInput, actor?: AuthUser) {
     const { event, vehicleId } = await prisma.$transaction(async (tx) => {
       const trip = await tx.trip.findUnique({
         where: { id: input.tripId },
@@ -98,6 +111,8 @@ export class PassengerEventsService {
       if (!trip) {
         throw new AppError(404, 'Trip not found');
       }
+
+      await assertTripAccess(trip, actor);
 
       if (trip.status !== TripStatus.IN_PROGRESS) {
         throw new AppError(400, `Cannot record fare for trip with status '${trip.status}'`);
@@ -111,9 +126,9 @@ export class PassengerEventsService {
           count: input.passengerCount,
           fareType: input.fareType,
           fareAmount: input.fareAmount,
-          latitude: input.latitude || null,
-          longitude: input.longitude || null,
-          conductorId: conductorId || null,
+          latitude: input.latitude ?? null,
+          longitude: input.longitude ?? null,
+          conductorId: actor?.id ?? null,
         },
       });
 
@@ -127,10 +142,9 @@ export class PassengerEventsService {
       return { event: createdEvent, vehicleId: trip.vehicleId };
     });
 
-    // Emit fare:collected socket event
     const io = getSocketServer();
     if (io) {
-      io.to(`trip:${input.tripId}`).emit('fare:collected', {
+      io.to(`trip:${input.tripId}`).to(`vehicle:${vehicleId}`).emit('fare:collected', {
         tripId: input.tripId,
         vehicleId,
         fareType: input.fareType,
@@ -143,7 +157,18 @@ export class PassengerEventsService {
     return event;
   }
 
-  async getTripEvents(tripId: string, query: any) {
+  async getTripEvents(tripId: string, query: any, actor?: AuthUser) {
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      select: { id: true, driverId: true, conductorId: true, vehicleId: true },
+    });
+
+    if (!trip) {
+      throw new AppError(404, 'Trip not found');
+    }
+
+    await assertTripAccess(trip, actor);
+
     const { page, limit, skip } = parsePaginationParams(query);
 
     const where: any = { tripId };
@@ -163,7 +188,7 @@ export class PassengerEventsService {
     return formatPaginatedResponse(events, total, page, limit);
   }
 
-  async getTripSummary(tripId: string) {
+  async getTripSummary(tripId: string, actor?: AuthUser) {
     const trip = await prisma.trip.findUnique({
       where: { id: tripId },
       include: {
@@ -175,6 +200,8 @@ export class PassengerEventsService {
     if (!trip) {
       throw new AppError(404, 'Trip not found');
     }
+
+    await assertTripAccess(trip, actor);
 
     const events = await prisma.passengerEvent.findMany({
       where: { tripId },

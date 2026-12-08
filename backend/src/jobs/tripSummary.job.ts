@@ -1,19 +1,14 @@
-import Bull, { Job } from 'bull';
-import { redisConfig } from '@/config/redis';
 import { logger } from '@/utils/logger';
 import { prisma } from '@/config/database';
 import { getSocketServer } from '@/socket';
+import { createManagedQueue } from '@/utils/queueAdapter';
 
 export interface TripSummaryJobData {
   tripId: string;
 }
 
-export const tripSummaryQueue = new Bull<TripSummaryJobData>('trip-summary-aggregation', {
-  redis: redisConfig,
-});
-
-tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
-  const { tripId } = job.data;
+export const runTripSummary = async (data: TripSummaryJobData) => {
+  const { tripId } = data;
   logger.info(`📊 Computing trip summary metrics for Trip: ${tripId}`);
 
   try {
@@ -29,7 +24,6 @@ tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
       return;
     }
 
-    // Tally manual boarded (excluding fare-payment rows) and alighted passengers, plus initial count
     const manualBoarded = trip.passengerEvents
       .filter(
         (e) =>
@@ -45,12 +39,10 @@ tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
       .filter((e) => e.source === 'MANUAL' && e.direction === 'ALIGHTING')
       .reduce((sum, e) => sum + e.count, 0);
 
-    // Sum fare collection revenue
     const totalRevenue = trip.passengerEvents
       .filter((e) => e.fareAmount !== null)
       .reduce((sum, e) => sum + Number(e.fareAmount || 0), 0);
 
-    // Update trip record
     const updatedTrip = await prisma.trip.update({
       where: { id: tripId },
       data: {
@@ -60,7 +52,6 @@ tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
       },
     });
 
-    // Notify listeners via WebSocket
     const io = getSocketServer();
     if (io) {
       const payload = {
@@ -71,7 +62,10 @@ tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
         totalAlighted,
         revenue: totalRevenue,
       };
-      io.emit('trip:ended', payload);
+      io.to(`vehicle:${updatedTrip.vehicleId}`)
+        .to(`trip:${updatedTrip.id}`)
+        .to('monitoring:alerts')
+        .emit('trip:ended', payload);
     }
 
     logger.info(`🎉 Trip ${tripId} summary complete: Boarded=${totalBoarded}, Revenue=PHP ${totalRevenue}`);
@@ -80,8 +74,9 @@ tripSummaryQueue.process(async (job: Job<TripSummaryJobData>) => {
     logger.error(`❌ Failed to compute trip summary for ${tripId}:`, error);
     throw error;
   }
-});
+};
 
-tripSummaryQueue.on('failed', (job, err) => {
-  logger.error(`TripSummary Job ${job.id} failed:`, err);
-});
+export const tripSummaryQueue = createManagedQueue<TripSummaryJobData>(
+  'trip-summary-aggregation',
+  runTripSummary,
+);

@@ -3,86 +3,131 @@ import { AppError } from '@/middleware/errorHandler';
 import { parsePaginationParams, formatPaginatedResponse } from '@/utils/pagination';
 import { getSocketServer } from '@/socket';
 import { tripSummaryQueue } from '@/jobs/tripSummary.job';
-import { StartTripInput, QueryTripsInput } from './trips.schema';
-import { TripStatus } from '@/types/enums';
+import { assertTripAccess, isAdminOrOperator, parseOptionalDate } from '@/utils/ownership';
+import { AuthUser } from '@/types/express';
+import { StartTripInput, EndTripInput, QueryTripsInput } from './trips.schema';
+import { Role, TripStatus } from '@/types/enums';
 
 export class TripsService {
-  async startTrip(input: StartTripInput) {
-    const [vehicle, route, driver, activeTrip] = await Promise.all([
-      prisma.vehicle.findUnique({ where: { id: input.vehicleId } }),
-      prisma.route.findUnique({ where: { id: input.routeId } }),
-      prisma.user.findUnique({ where: { id: input.driverId } }),
-      prisma.trip.findFirst({
-        where: {
-          vehicleId: input.vehicleId,
-          status: TripStatus.IN_PROGRESS,
-        },
-      }),
-    ]);
-
-    if (!vehicle) throw new AppError(404, 'Vehicle not found');
-    if (!route) throw new AppError(404, 'Route not found');
-    if (!driver) throw new AppError(404, 'Driver not found');
-    if (activeTrip) {
-      throw new AppError(400, 'This vehicle already has an active trip in progress');
+  async startTrip(input: StartTripInput, actor?: AuthUser) {
+    if (actor) {
+      if (actor.role === Role.DRIVER && input.driverId !== actor.id) {
+        throw new AppError(403, 'Forbidden: Drivers can only start trips assigned to themselves');
+      }
+      if (actor.role === Role.CONDUCTOR && input.conductorId && input.conductorId !== actor.id) {
+        throw new AppError(403, 'Forbidden: Conductors cannot start trips on behalf of another conductor');
+      }
     }
 
-    const trip = await prisma.trip.create({
-      data: {
-        vehicleId: input.vehicleId,
-        routeId: input.routeId,
-        driverId: input.driverId,
-        conductorId: input.conductorId || null,
-        status: TripStatus.IN_PROGRESS,
-        startTime: new Date(),
-        initialPassengerCount: input.initialPassengerCount,
-        totalBoarded: input.initialPassengerCount,
-        maxOccupancy: input.initialPassengerCount,
-      },
-      include: {
-        vehicle: true,
-        route: true,
-        driver: {
-          select: { id: true, firstName: true, lastName: true },
+    const conductorId =
+      input.conductorId ?? (actor?.role === Role.CONDUCTOR ? actor.id : null);
+
+    const trip = await prisma.$transaction(async (tx) => {
+      // Lock vehicle row to prevent concurrent active trips on the same vehicle
+      await tx.$queryRaw`SELECT id FROM vehicles WHERE id = ${input.vehicleId} FOR UPDATE`;
+
+      const [vehicle, route, driver, conductor, activeTrip] = await Promise.all([
+        tx.vehicle.findUnique({ where: { id: input.vehicleId } }),
+        tx.route.findUnique({ where: { id: input.routeId } }),
+        tx.user.findUnique({ where: { id: input.driverId } }),
+        conductorId ? tx.user.findUnique({ where: { id: conductorId } }) : Promise.resolve(null),
+        tx.trip.findFirst({
+          where: {
+            vehicleId: input.vehicleId,
+            status: TripStatus.IN_PROGRESS,
+          },
+        }),
+      ]);
+
+      if (!vehicle) throw new AppError(404, 'Vehicle not found');
+      if (!vehicle.isActive) throw new AppError(400, 'Vehicle is inactive and cannot start a trip');
+      if (!route) throw new AppError(404, 'Route not found');
+      if (!route.isActive) throw new AppError(400, 'Route is inactive');
+      if (!driver || !driver.isActive) throw new AppError(404, 'Driver not found or inactive');
+      if (driver.role !== Role.DRIVER) {
+        throw new AppError(400, 'Assigned driverId must belong to a user with DRIVER role');
+      }
+      if (conductorId) {
+        if (!conductor || !conductor.isActive) {
+          throw new AppError(404, 'Conductor not found or inactive');
+        }
+        if (conductor.role !== Role.CONDUCTOR && conductor.role !== Role.DRIVER) {
+          throw new AppError(400, 'Assigned conductorId must have CONDUCTOR or DRIVER role');
+        }
+      }
+      if (activeTrip) {
+        throw new AppError(400, 'This vehicle already has an active trip in progress');
+      }
+
+      return await tx.trip.create({
+        data: {
+          vehicleId: input.vehicleId,
+          routeId: input.routeId,
+          driverId: input.driverId,
+          conductorId,
+          status: TripStatus.IN_PROGRESS,
+          startTime: new Date(),
+          initialPassengerCount: input.initialPassengerCount,
+          totalBoarded: input.initialPassengerCount,
+          maxOccupancy: input.initialPassengerCount,
         },
-        conductor: {
-          select: { id: true, firstName: true, lastName: true },
+        include: {
+          vehicle: true,
+          route: true,
+          driver: {
+            select: { id: true, firstName: true, lastName: true },
+          },
+          conductor: {
+            select: { id: true, firstName: true, lastName: true },
+          },
         },
-      },
+      });
     });
 
-    // Broadcast trip:started via WebSocket
     const io = getSocketServer();
     if (io) {
-      io.emit('trip:started', {
-        tripId: trip.id,
-        vehicleId: trip.vehicleId,
-        routeId: trip.routeId,
-        driverId: trip.driverId,
-        conductorId: trip.conductorId,
-        startTime: trip.startTime!.toISOString(),
-      });
+      io.to(`vehicle:${trip.vehicleId}`)
+        .to(`trip:${trip.id}`)
+        .to('monitoring:alerts')
+        .emit('trip:started', {
+          tripId: trip.id,
+          vehicleId: trip.vehicleId,
+          routeId: trip.routeId,
+          driverId: trip.driverId,
+          conductorId: trip.conductorId,
+          startTime: trip.startTime!.toISOString(),
+        });
     }
 
     return trip;
   }
 
-  async endTrip(id: string) {
+  async endTrip(id: string, input?: EndTripInput, actor?: AuthUser) {
+    const existingTrip = await prisma.trip.findUnique({ where: { id } });
+    if (!existingTrip) {
+      throw new AppError(404, 'Trip not found');
+    }
+
+    await assertTripAccess(existingTrip, actor);
+
+    if (existingTrip.status !== TripStatus.IN_PROGRESS) {
+      throw new AppError(400, `Cannot end trip with status '${existingTrip.status}'`);
+    }
+
     const endTime = new Date();
     const { count } = await prisma.trip.updateMany({
       where: { id, status: TripStatus.IN_PROGRESS },
       data: {
         status: TripStatus.COMPLETED,
         endTime,
+        ...(input?.finalPassengerCount !== undefined && {
+          maxOccupancy: Math.max(existingTrip.maxOccupancy, input.finalPassengerCount),
+        }),
       },
     });
 
     if (count === 0) {
-      const existing = await prisma.trip.findUnique({ where: { id } });
-      if (!existing) {
-        throw new AppError(404, 'Trip not found');
-      }
-      throw new AppError(400, `Cannot end trip with status '${existing.status}'`);
+      throw new AppError(400, 'Trip has already been ended');
     }
 
     const updatedTrip = await prisma.trip.findUniqueOrThrow({
@@ -93,13 +138,12 @@ export class TripsService {
       },
     });
 
-    // Enqueue end-of-trip aggregation background job
     await tripSummaryQueue.add({ tripId: id }, { jobId: `summary-${id}`, removeOnComplete: true });
 
     return updatedTrip;
   }
 
-  async getTripById(id: string) {
+  async getTripById(id: string, actor?: AuthUser) {
     const trip = await prisma.trip.findUnique({
       where: { id },
       include: {
@@ -122,12 +166,24 @@ export class TripsService {
       throw new AppError(404, 'Trip not found');
     }
 
+    await assertTripAccess(trip, actor);
+
     return trip;
   }
 
-  async getActiveTrips() {
+  async getActiveTrips(actor?: AuthUser) {
+    const where: any = { status: TripStatus.IN_PROGRESS };
+
+    if (actor && !isAdminOrOperator(actor.role)) {
+      where.OR = [
+        { driverId: actor.id },
+        { conductorId: actor.id },
+        { vehicle: { assignedDriverId: actor.id } },
+      ];
+    }
+
     const activeTrips = await prisma.trip.findMany({
-      where: { status: TripStatus.IN_PROGRESS },
+      where,
       include: {
         vehicle: {
           select: {
@@ -149,7 +205,7 @@ export class TripsService {
     return activeTrips;
   }
 
-  async listTripHistory(query: QueryTripsInput) {
+  async listTripHistory(query: QueryTripsInput, actor?: AuthUser) {
     const { page, limit, skip } = parsePaginationParams(query);
 
     const where: any = {};
@@ -158,10 +214,20 @@ export class TripsService {
     if (query.driverId) where.driverId = query.driverId;
     if (query.routeId) where.routeId = query.routeId;
 
-    if (query.startDate || query.endDate) {
+    if (actor && !isAdminOrOperator(actor.role)) {
+      where.OR = [
+        { driverId: actor.id },
+        { conductorId: actor.id },
+        { vehicle: { assignedDriverId: actor.id } },
+      ];
+    }
+
+    const startDate = parseOptionalDate(query.startDate, 'startDate');
+    const endDate = parseOptionalDate(query.endDate, 'endDate');
+    if (startDate || endDate) {
       where.createdAt = {};
-      if (query.startDate) where.createdAt.gte = new Date(query.startDate);
-      if (query.endDate) where.createdAt.lte = new Date(query.endDate);
+      if (startDate) where.createdAt.gte = startDate;
+      if (endDate) where.createdAt.lte = endDate;
     }
 
     const [total, trips] = await Promise.all([
@@ -171,7 +237,7 @@ export class TripsService {
         skip,
         take: limit,
         include: {
-          vehicle: { select: { id: true, plateNumber: true, model: true } },
+          vehicle: { select: { id: true, plateNumber: true, model: true, capacity: true } },
           route: { select: { id: true, code: true, name: true } },
           driver: { select: { id: true, firstName: true, lastName: true } },
         },

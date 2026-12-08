@@ -1,9 +1,8 @@
-import Bull, { Job } from 'bull';
-import { redisConfig } from '@/config/redis';
 import { logger } from '@/utils/logger';
 import { prisma } from '@/config/database';
 import { reconcilePassengerCounts } from '@/utils/reconciliation';
 import { getSocketServer } from '@/socket';
+import { createManagedQueue } from '@/utils/queueAdapter';
 
 export interface ReconciliationJobData {
   tripId: string;
@@ -11,16 +10,11 @@ export interface ReconciliationJobData {
   triggeredAt: string;
 }
 
-export const reconciliationQueue = new Bull<ReconciliationJobData>('passenger-reconciliation', {
-  redis: redisConfig,
-});
-
-reconciliationQueue.process(async (job: Job<ReconciliationJobData>) => {
-  const { tripId, vehicleId } = job.data;
+export const runReconciliation = async (data: ReconciliationJobData) => {
+  const { tripId, vehicleId } = data;
   logger.info(`🔄 Running reconciliation job for Trip: ${tripId}, Vehicle: ${vehicleId}`);
 
   try {
-    // 1. Fetch trip events (exclude fare-payment rows from manual boarding tally)
     const events = await prisma.passengerEvent.findMany({
       where: { tripId },
       orderBy: { timestamp: 'asc' },
@@ -29,13 +23,11 @@ reconciliationQueue.process(async (job: Job<ReconciliationJobData>) => {
     const manualEvents = events.filter((e) => e.source === 'MANUAL' && e.fareAmount === null);
     const cvEvents = events.filter((e) => e.source === 'COMPUTER_VISION');
 
-    // Skip discrepancy flagging until CV module has emitted at least one event for this trip
     if (cvEvents.length === 0) {
       logger.debug(`ℹ️ Skipping discrepancy check for trip ${tripId} (manual-only mode, no CV events yet)`);
       return { success: true, skipped: true };
     }
 
-    // 2. Perform reconciliation comparison
     const result = reconcilePassengerCounts(
       manualEvents.map((e) => ({
         timestamp: e.timestamp,
@@ -49,7 +41,6 @@ reconciliationQueue.process(async (job: Job<ReconciliationJobData>) => {
       })),
     );
 
-    // 3. Upsert OPEN discrepancy alert if mismatch exceeds threshold
     if (result.discrepancyDetected) {
       const manualCount = result.manualBoarding + result.manualAlighting;
       const cvCount = result.cvBoarding + result.cvAlighting;
@@ -84,19 +75,21 @@ reconciliationQueue.process(async (job: Job<ReconciliationJobData>) => {
             },
           });
 
-      // 4. Emit real-time WebSocket alert
       const io = getSocketServer();
       if (io) {
-        io.to(`trip:${tripId}`).to('monitoring:alerts').emit('discrepancy:alert', {
-          alertId: alert.id,
-          tripId,
-          vehicleId,
-          severity: alert.severity,
-          manualCount: alert.manualCount,
-          cvCount: alert.cvCount,
-          diffCount: alert.diffCount,
-          timestamp: alert.createdAt.toISOString(),
-        });
+        io.to(`trip:${tripId}`)
+          .to(`vehicle:${vehicleId}`)
+          .to('monitoring:alerts')
+          .emit('discrepancy:alert', {
+            alertId: alert.id,
+            tripId,
+            vehicleId,
+            severity: alert.severity,
+            manualCount: alert.manualCount,
+            cvCount: alert.cvCount,
+            diffCount: alert.diffCount,
+            timestamp: alert.createdAt.toISOString(),
+          });
       }
 
       logger.warn(
@@ -111,8 +104,9 @@ reconciliationQueue.process(async (job: Job<ReconciliationJobData>) => {
     logger.error(`❌ Reconciliation job failed for trip ${tripId}:`, error);
     throw error;
   }
-});
+};
 
-reconciliationQueue.on('failed', (job, err) => {
-  logger.error(`Reconciliation Job ${job.id} failed:`, err);
-});
+export const reconciliationQueue = createManagedQueue<ReconciliationJobData>(
+  'passenger-reconciliation',
+  runReconciliation,
+);

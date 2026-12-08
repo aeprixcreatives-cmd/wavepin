@@ -6,6 +6,8 @@ export interface AuthUser {
   role: Role;
   firstName?: string;
   lastName?: string;
+  jti?: string;
+  exp?: number;
 }
 
 declare global {
